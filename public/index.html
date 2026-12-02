@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#060304">
+  <title>Barbearia Premium</title>
+  <link rel="icon" href="/logo.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@500;600;700&family=Manrope:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <header class="topo">
+    <div class="topo-in">
+      <a class="marca" href="/" aria-label="Barbearia Premium"><img src="/logo.png" alt="Barbearia Premium"></a>
+      <nav class="abas" id="abas" aria-label="Seções">
+        <button data-aba="agenda" class="ativa">Agenda</button>
+        <button data-aba="servicos">Serviços e combos</button>
+        <button data-aba="barbeiros">Barbeiros</button>
+        <button data-aba="comissoes">Comissões</button>
+      </nav>
+    </div>
+  </header>
+
+  <main id="app" class="conteudo" tabindex="-1"></main>
+
+  <div id="modal" class="modal" hidden>
+    <div class="modal-fundo" data-fechar></div>
+    <div class="modal-caixa" role="dialog" aria-modal="true" aria-labelledby="modal-titulo">
+      <div id="modal-corpo"></div>
+    </div>
+  </div>
+
+  <div id="aviso" class="aviso" role="status" aria-live="polite" hidden></div>
+
+  <script src="/app.js"></script>
+</body>
+</html>

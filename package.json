@@ -1,0 +1,16 @@
+{
+  "name": "barbearia-premium",
+  "version": "2.0.0",
+  "private": true,
+  "description": "Sistema de agenda, serviços e comissões da Barbearia Premium",
+  "main": "server.js",
+  "scripts": {
+    "start": "node --no-warnings server.js"
+  },
+  "dependencies": {
+    "@libsql/client": "^0.14.0"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

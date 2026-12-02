@@ -1,0 +1,491 @@
+'use strict';
+/* Barbearia Premium — front-end (JavaScript puro). Todos os dados vivem no servidor. */
+
+const app = document.getElementById('app');
+const state = { config: null, aba: 'agenda', data: hoje(), servicos: [], barbeiros: [] };
+
+// ───────── utilidades ─────────
+function h(tag, attrs, ...filhos) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v === false || v == null) continue;
+    if (k === 'class') el.className = v;
+    else if (k.startsWith('on')) el.addEventListener(k.slice(2), v);
+    else if (k === 'value') el.value = v;
+    else el.setAttribute(k, v === true ? '' : v);
+  }
+  for (const f of filhos.flat()) if (f != null && f !== false) el.append(f.nodeType ? f : document.createTextNode(f));
+  return el;
+}
+const brl = (c) => (c / 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+const reais = (c) => (c / 100).toFixed(2).replace('.', ',');
+function lerReais(s) {
+  const n = Number(String(s).replace(/\./g, '').replace(',', '.').replace(/[^\d.]/g, ''));
+  return Number.isFinite(n) ? Math.round(n * 100) : NaN;
+}
+function hoje() {
+  return new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo' }).format(new Date());
+}
+function somaDias(d, n) {
+  const t = new Date(d + 'T12:00:00Z');
+  t.setUTCDate(t.getUTCDate() + n);
+  return t.toISOString().slice(0, 10);
+}
+const diaSemana = (d) => new Date(d + 'T12:00:00Z').getUTCDay();
+const atende = (d) => state.config.dias.includes(diaSemana(d));
+function proximoDiaUtil(d, passo) {
+  let x = somaDias(d, passo);
+  for (let i = 0; i < 7 && !atende(x); i++) x = somaDias(x, passo);
+  return x;
+}
+const extenso = (d) =>
+  new Date(d + 'T12:00:00Z').toLocaleDateString('pt-BR', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
+const dataCurta = (d) => d.split('-').reverse().join('/');
+
+function aviso(msg, erro = false) {
+  const el = document.getElementById('aviso');
+  el.textContent = msg;
+  el.className = 'aviso' + (erro ? ' erro' : '');
+  el.hidden = false;
+  clearTimeout(aviso.t);
+  aviso.t = setTimeout(() => (el.hidden = true), erro ? 6000 : 3000);
+}
+
+async function api(metodo, url, corpo) {
+  const r = await fetch(url, {
+    method: metodo,
+    headers: { 'Content-Type': 'application/json', 'x-token': localStorage.getItem('token') || '' },
+    body: corpo ? JSON.stringify(corpo) : undefined,
+  });
+  const j = await r.json().catch(() => ({}));
+  if (r.status === 401 && url !== '/api/login') { telaLogin(); throw new Error('Faça login.'); }
+  if (!r.ok) throw new Error(j.erro || 'Algo deu errado. Tente de novo.');
+  return j;
+}
+
+// ───────── modal ─────────
+const modal = document.getElementById('modal');
+function abrirModal(conteudo) {
+  const corpo = document.getElementById('modal-corpo');
+  corpo.replaceChildren(conteudo);
+  modal.hidden = false;
+  const primeiro = corpo.querySelector('input:not([type=checkbox]), select, textarea');
+  if (primeiro) primeiro.focus();
+}
+function fecharModal() { modal.hidden = true; }
+modal.addEventListener('click', (e) => { if (e.target.hasAttribute('data-fechar')) fecharModal(); });
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !modal.hidden) fecharModal(); });
+
+// ───────── navegação ─────────
+document.getElementById('abas').addEventListener('click', (e) => {
+  const b = e.target.closest('button[data-aba]');
+  if (b) irPara(b.dataset.aba);
+});
+function irPara(aba) {
+  state.aba = aba;
+  document.querySelectorAll('#abas button').forEach((b) => b.classList.toggle('ativa', b.dataset.aba === aba));
+  render();
+}
+async function render() {
+  try {
+    if (state.aba === 'agenda') await telaAgenda();
+    else if (state.aba === 'servicos') await telaServicos();
+    else if (state.aba === 'barbeiros') await telaBarbeiros();
+    else await telaComissoes();
+  } catch (e) {
+    if (e.message !== 'Faça login.') app.replaceChildren(h('div', { class: 'vazio' }, e.message));
+  }
+}
+
+// ───────── login ─────────
+function telaLogin() {
+  const campo = h('input', { type: 'password', autocomplete: 'current-password', required: true });
+  const msg = h('p', { class: 'erro-form' });
+  app.replaceChildren(
+    h('form', {
+      class: 'login',
+      onsubmit: async (e) => {
+        e.preventDefault();
+        try {
+          const { token } = await api('POST', '/api/login', { senha: campo.value });
+          localStorage.setItem('token', token);
+          render();
+        } catch (err) { msg.textContent = err.message; }
+      },
+    },
+      h('img', { src: '/logo.png', alt: 'Barbearia Premium' }),
+      h('label', { class: 'campo' }, 'Senha de acesso', campo),
+      msg,
+      h('button', { class: 'btn', type: 'submit' }, 'Entrar')
+    )
+  );
+  campo.focus();
+}
+
+// ───────── agenda ─────────
+async function telaAgenda() {
+  const ag = await api('GET', `/api/agenda?data=${state.data}`);
+  state.barbeiros = ag.barbeiros;
+  if (!state.servicos.length) state.servicos = await api('GET', '/api/servicos');
+
+  const inputData = h('input', {
+    type: 'date', class: 'entrada', value: state.data, 'aria-label': 'Escolher data',
+    onchange: (e) => { if (e.target.value) { state.data = e.target.value; render(); } },
+  });
+  const topo = h('div', { class: 'cabeca' },
+    h('div', {},
+      h('h1', {}, 'Agenda'),
+      h('p', { class: 'dia-extenso' }, extenso(state.data))
+    ),
+    h('div', { class: 'nav-dia' },
+      h('button', { class: 'btn sec', 'aria-label': 'Dia anterior', onclick: () => { state.data = proximoDiaUtil(state.data, -1); render(); } }, '‹'),
+      inputData,
+      h('button', { class: 'btn sec', 'aria-label': 'Próximo dia', onclick: () => { state.data = proximoDiaUtil(state.data, 1); render(); } }, '›'),
+      h('button', { class: 'btn sec', onclick: () => { state.data = atende(hoje()) ? hoje() : proximoDiaUtil(hoje(), 1); render(); } }, 'Hoje')
+    )
+  );
+
+  if (!ag.atende) {
+    app.replaceChildren(topo, h('div', { class: 'vazio' }, 'A barbearia não atende neste dia. Atendemos de terça a sábado — escolha outra data.'));
+    return;
+  }
+  if (!ag.barbeiros.length) {
+    app.replaceChildren(topo, h('div', { class: 'vazio' },
+      'Nenhum barbeiro cadastrado ainda. ',
+      h('button', { class: 'btn', onclick: () => irPara('barbeiros') }, 'Cadastrar barbeiro')));
+    return;
+  }
+
+  const grade = h('div', { class: 'grade', style: `grid-template-columns: 76px repeat(${ag.barbeiros.length}, minmax(190px, 1fr))` });
+  grade.append(h('div', { class: 'g-cab' }));
+  for (const b of ag.barbeiros) grade.append(h('div', { class: 'g-cab' }, h('span', { class: 'ponto' + (b.google_conectado ? ' on' : ''), title: b.google_conectado ? 'Google Agenda conectado' : 'Google Agenda não conectado' }), b.nome));
+  for (const slot of ag.slots) {
+    grade.append(h('div', { class: 'g-hora' }, slot));
+    for (const b of ag.barbeiros) {
+      const a = ag.agendamentos.find((x) => x.barbeiro_id === b.id && x.horario === slot);
+      grade.append(h('div', {},
+        a
+          ? h('button', { class: 'card-ag' + (a.status === 'concluido' ? ' concluido' : ''), onclick: () => modalAgendamento(ag, a) },
+              h('b', {}, a.cliente_nome),
+              h('small', {}, a.itens.map((i) => i.nome).join(', ')),
+              h('div', { class: 'val' }, brl(a.total), a.status === 'concluido' ? ' · concluído' : ''))
+          : h('button', { class: 'livre', onclick: () => modalAgendamento(ag, null, { barbeiro_id: b.id, horario: slot }) }, 'Livre · agendar')
+      ));
+    }
+  }
+
+  const total = ag.agendamentos.reduce((s, a) => s + a.total, 0);
+  const resumo = h('div', { class: 'resumo-dia' },
+    h('span', {}, h('strong', {}, ag.agendamentos.length), ag.agendamentos.length === 1 ? 'cliente no dia' : 'clientes no dia'),
+    h('span', {}, h('strong', {}, brl(total)), 'em atendimentos'),
+    h('span', {}, h('strong', {}, brl(ag.agendamentos.reduce((s, a) => s + a.comissao, 0))), `de comissão (${state.config.comissao_percent}%)`)
+  );
+  app.replaceChildren(topo, h('div', { class: 'grade-wrap' }, grade), resumo);
+}
+
+function modalAgendamento(ag, existente, novo) {
+  const edicao = !!existente;
+  const sel = new Map(); // servico_id -> preço em centavos
+  if (edicao) existente.itens.forEach((i) => i.servico_id && sel.set(i.servico_id, i.preco));
+
+  const nome = h('input', { required: true, maxlength: 100, value: edicao ? existente.cliente_nome : '', autocomplete: 'off' });
+  const tel = h('input', { type: 'tel', maxlength: 30, value: edicao ? existente.cliente_telefone || '' : '', autocomplete: 'off' });
+  const obs = h('textarea', { maxlength: 300 }, edicao ? existente.observacao || '' : '');
+  const data = h('input', { type: 'date', value: edicao ? existente.data : ag.data, required: true });
+  const selB = h('select', {}, ag.barbeiros.map((b) => h('option', { value: b.id, selected: b.id === (edicao ? existente.barbeiro_id : novo.barbeiro_id) }, b.nome)));
+  const selH = h('select', {}, ag.slots.map((s) => h('option', { value: s, selected: s === (edicao ? existente.horario : novo.horario) }, s)));
+  const erro = h('p', { class: 'erro-form' });
+  const totalEl = h('div', { class: 't' });
+  const comEl = h('small', {});
+
+  const atualizarSoma = () => {
+    const t = [...sel.values()].reduce((s, v) => s + (Number.isFinite(v) ? v : 0), 0);
+    totalEl.textContent = brl(t);
+    comEl.textContent = `Barbeiro recebe ${brl(Math.round((t * state.config.comissao_percent) / 100))} (${state.config.comissao_percent}%)`;
+  };
+
+  const grupos = [['procedimento', 'Procedimentos'], ['combo', 'Combos premium'], ['assinatura', 'Assinatura']];
+  const listas = grupos.map(([cat, titulo]) => {
+    const itens = state.servicos.filter((s) => s.categoria === cat);
+    if (!itens.length) return null;
+    return h('div', { class: 'grupo-servicos' }, h('h3', {}, titulo), itens.map((s) => {
+      const cb = h('input', { type: 'checkbox', checked: sel.has(s.id) });
+      const preco = h('span', { class: 'p' });
+      const linha = h('label', { class: 'opcao' + (sel.has(s.id) ? ' sel' : '') });
+      const pintarPreco = () => {
+        preco.replaceChildren();
+        if (s.a_partir && sel.has(s.id)) {
+          const campo = h('input', {
+            class: 'ajuste', inputmode: 'decimal', value: reais(sel.get(s.id)), 'aria-label': `Valor de ${s.nome}`,
+            onclick: (e) => e.stopPropagation(),
+            oninput: (e) => { sel.set(s.id, lerReais(e.target.value)); atualizarSoma(); },
+          });
+          preco.append('R$ ', campo);
+        } else preco.append((s.a_partir ? 'a partir de ' : '') + brl(s.preco));
+      };
+      cb.addEventListener('change', () => {
+        if (cb.checked) sel.set(s.id, s.preco); else sel.delete(s.id);
+        linha.classList.toggle('sel', cb.checked);
+        pintarPreco();
+        atualizarSoma();
+      });
+      pintarPreco();
+      linha.append(cb, h('span', { class: 'n' }, s.nome, s.itens.length && cat === 'combo' ? h('small', {}, s.itens.join(' · ')) : null), preco);
+      return linha;
+    }));
+  });
+
+  const salvar = async (extra = {}) => {
+    erro.textContent = '';
+    if (!sel.size) { erro.textContent = 'Selecione ao menos um serviço.'; return; }
+    if ([...sel.values()].some((v) => !Number.isFinite(v) || v < 0)) { erro.textContent = 'Confira o valor dos serviços "a partir de".'; return; }
+    if (!nome.value.trim()) { erro.textContent = 'Informe o nome do cliente.'; nome.focus(); return; }
+    const corpo = {
+      barbeiro_id: Number(selB.value), data: data.value, horario: selH.value,
+      cliente_nome: nome.value, cliente_telefone: tel.value, observacao: obs.value,
+      itens: [...sel].map(([servico_id, preco]) => ({ servico_id, preco })),
+      ...extra,
+    };
+    try {
+      if (edicao) await api('PUT', `/api/agendamentos/${existente.id}`, corpo);
+      else await api('POST', '/api/agendamentos', corpo);
+      fecharModal();
+      if (corpo.data !== state.data) state.data = corpo.data;
+      aviso(edicao ? 'Atendimento atualizado.' : 'Atendimento agendado.');
+      render();
+    } catch (e) { erro.textContent = e.message; }
+  };
+
+  const botoes = h('div', { class: 'btns' },
+    edicao && h('button', { class: 'btn perigo', type: 'button', onclick: async () => {
+      if (!confirm(`Cancelar o atendimento de ${existente.cliente_nome}?`)) return;
+      try { await api('DELETE', `/api/agendamentos/${existente.id}`); fecharModal(); aviso('Atendimento cancelado.'); render(); }
+      catch (e) { erro.textContent = e.message; }
+    } }, 'Cancelar atendimento'),
+    edicao && existente.status !== 'concluido' && h('button', { class: 'btn sec', type: 'button', onclick: () => salvar({ status: 'concluido' }) }, 'Marcar como concluído'),
+    edicao && existente.status === 'concluido' && h('button', { class: 'btn sec', type: 'button', onclick: () => salvar({ status: 'agendado' }) }, 'Reabrir'),
+    h('button', { class: 'btn', type: 'submit' }, edicao ? 'Salvar alterações' : 'Agendar')
+  );
+
+  const form = h('form', { onsubmit: (e) => { e.preventDefault(); salvar(); }, novalidate: true },
+    h('h2', { id: 'modal-titulo' }, edicao ? 'Atendimento' : 'Novo atendimento'),
+    h('p', { class: 'modal-sub' }, edicao ? `Agendado para ${dataCurta(existente.data)} às ${existente.horario}` : `${extenso(ag.data)}`),
+    h('div', { class: 'linha-campos' },
+      h('label', { class: 'campo' }, 'Nome do cliente', nome),
+      h('label', { class: 'campo' }, 'Telefone (opcional)', tel)),
+    h('div', { class: 'linha-campos' },
+      h('label', { class: 'campo' }, 'Barbeiro', selB),
+      h('label', { class: 'campo' }, 'Horário', selH)),
+    edicao && h('label', { class: 'campo' }, 'Data', data),
+    h('p', { class: 'modal-sub', style: 'margin-bottom:8px' }, 'Serviços realizados'),
+    listas,
+    h('label', { class: 'campo' }, 'Observação (opcional)', obs),
+    erro,
+    h('div', { class: 'soma' }, h('div', {}, totalEl, comEl), botoes)
+  );
+  if (!edicao) data.type = 'hidden';
+  atualizarSoma();
+  abrirModal(form);
+}
+
+// ───────── serviços e combos ─────────
+async function telaServicos() {
+  state.servicos = await api('GET', '/api/servicos');
+  const por = (c) => state.servicos.filter((s) => s.categoria === c);
+
+  const acoes = (s) => h('span', { class: 'acoes-mini' },
+    h('button', { class: 'btn sec mini', onclick: () => modalServico(s) }, 'Editar'),
+    h('button', { class: 'btn perigo mini', 'aria-label': `Remover ${s.nome}`, onclick: async () => {
+      if (!confirm(`Remover "${s.nome}" da tabela? Atendimentos já registrados continuam salvos.`)) return;
+      try { await api('DELETE', `/api/servicos/${s.id}`); aviso('Serviço removido.'); render(); } catch (e) { aviso(e.message, true); }
+    } }, 'Remover'));
+
+  app.replaceChildren(
+    h('div', { class: 'cabeca' },
+      h('div', {}, h('h1', {}, 'Serviços e combos'), h('p', { class: 'sub' }, 'Tabela de preços da Barbearia Premium. Todos os valores em reais.')),
+      h('button', { class: 'btn', onclick: () => modalServico(null) }, 'Novo serviço')),
+    h('section', { class: 'bloco' },
+      h('h2', {}, 'Procedimentos'),
+      h('div', { class: 'lista-preco' }, por('procedimento').map((s) => h('div', { class: 'item-preco' },
+        h('span', { class: 'nome' }, s.nome), h('span', { class: 'pontilhado' }),
+        h('span', { class: 'preco' }, s.a_partir ? h('small', {}, 'a partir de') : null, brl(s.preco)), acoes(s))))),
+    h('section', { class: 'bloco' },
+      h('h2', {}, 'Combos premium'),
+      h('div', { class: 'combos' }, por('combo').map((s) => h('article', { class: 'combo' },
+        h('h3', {}, s.nome),
+        h('ul', {}, s.itens.map((i) => h('li', {}, i))),
+        h('div', { class: 'rodape' }, h('span', { class: 'preco' }, brl(s.preco)), acoes(s)))))),
+    por('assinatura').length ? h('section', { class: 'bloco' },
+      h('h2', {}, 'Assinatura'),
+      h('div', { class: 'combos' }, por('assinatura').map((s) => h('article', { class: 'combo' },
+        h('h3', {}, s.nome),
+        h('ul', {}, s.itens.map((i) => h('li', {}, i))),
+        h('div', { class: 'rodape' }, h('span', { class: 'preco' }, brl(s.preco)), acoes(s)))))) : null
+  );
+}
+
+function modalServico(s) {
+  const nome = h('input', { required: true, maxlength: 80, value: s ? s.nome : '' });
+  const preco = h('input', { required: true, inputmode: 'decimal', value: s ? reais(s.preco) : '' });
+  const cat = h('select', { disabled: !!s }, [['procedimento', 'Procedimento'], ['combo', 'Combo'], ['assinatura', 'Assinatura']]
+    .map(([v, t]) => h('option', { value: v, selected: s && s.categoria === v }, t)));
+  const ap = h('input', { type: 'checkbox', checked: !!(s && s.a_partir) });
+  const itens = h('textarea', {}, s ? s.itens.join('\n') : '');
+  const erro = h('p', { class: 'erro-form' });
+  abrirModal(h('form', {
+    onsubmit: async (e) => {
+      e.preventDefault();
+      const c = lerReais(preco.value);
+      if (!Number.isFinite(c)) { erro.textContent = 'Informe um preço válido.'; return; }
+      const corpo = { nome: nome.value, preco: c, categoria: cat.value, a_partir: ap.checked, itens: itens.value.split('\n') };
+      try {
+        if (s) await api('PUT', `/api/servicos/${s.id}`, corpo); else await api('POST', '/api/servicos', corpo);
+        fecharModal(); aviso('Serviço salvo.'); render();
+      } catch (err) { erro.textContent = err.message; }
+    },
+  },
+    h('h2', { id: 'modal-titulo' }, s ? 'Editar serviço' : 'Novo serviço'),
+    h('p', { class: 'modal-sub' }, ' '),
+    h('label', { class: 'campo' }, 'Nome', nome),
+    h('div', { class: 'linha-campos' },
+      h('label', { class: 'campo' }, 'Preço (R$)', preco),
+      h('label', { class: 'campo' }, 'Tipo', cat)),
+    h('label', { class: 'opcao' }, ap, h('span', { class: 'n' }, 'Preço "a partir de"', h('small', {}, 'O valor pode ser ajustado na hora do atendimento.'))),
+    h('label', { class: 'campo' }, 'O que inclui (um item por linha, para combos e assinatura)', itens),
+    erro,
+    h('div', { class: 'btns', style: 'display:flex;gap:8px;justify-content:flex-end' },
+      h('button', { class: 'btn sec', type: 'button', onclick: fecharModal }, 'Cancelar'),
+      h('button', { class: 'btn', type: 'submit' }, 'Salvar'))
+  ));
+}
+
+// ───────── barbeiros ─────────
+async function telaBarbeiros() {
+  state.barbeiros = await api('GET', '/api/barbeiros');
+  app.replaceChildren(
+    h('div', { class: 'cabeca' },
+      h('div', {}, h('h1', {}, 'Barbeiros'),
+        h('p', { class: 'sub' }, 'Cada barbeiro tem a própria agenda. Conectando o e-mail Google dele, os atendimentos aparecem também no Google Agenda.')),
+      h('button', { class: 'btn', onclick: () => modalBarbeiro(null) }, 'Novo barbeiro')),
+    state.barbeiros.length
+      ? h('div', { class: 'barbeiros' }, state.barbeiros.map(cartaoBarbeiro))
+      : h('div', { class: 'vazio' }, 'Nenhum barbeiro cadastrado. Cadastre o primeiro para abrir a agenda.')
+  );
+}
+
+function cartaoBarbeiro(b) {
+  const conectar = async () => {
+    try { const { url } = await api('GET', `/api/google/url?barbeiro_id=${b.id}`); location.href = url; }
+    catch (e) { aviso(e.message, true); }
+  };
+  return h('article', { class: 'barbeiro' },
+    h('div', { style: 'display:flex;justify-content:space-between;align-items:center;gap:8px' },
+      h('h3', {}, b.nome),
+      b.google_conectado ? h('span', { class: 'selo ok' }, 'Google Agenda conectado') : h('span', { class: 'selo' }, 'Sem Google Agenda')),
+    h('p', {}, b.email_google || 'E-mail Google não informado'),
+    h('p', {}, b.telefone || 'Telefone não informado'),
+    h('div', { class: 'acoes' },
+      h('button', { class: 'btn sec mini', onclick: () => { state.data = atende(hoje()) ? hoje() : proximoDiaUtil(hoje(), 1); irPara('agenda'); } }, 'Ver agenda'),
+      h('button', { class: 'btn sec mini', onclick: () => modalBarbeiro(b) }, 'Editar'),
+      b.google_conectado
+        ? h('button', { class: 'btn sec mini', onclick: async () => { await api('POST', `/api/google/desconectar/${b.id}`); aviso('Google Agenda desconectado.'); render(); } }, 'Desconectar Google')
+        : h('button', { class: 'btn mini', disabled: !state.config.google_configurado || !b.email_google, title: !state.config.google_configurado ? 'O servidor ainda não tem as chaves do Google (veja o README).' : !b.email_google ? 'Cadastre o e-mail Google primeiro.' : '', onclick: conectar }, 'Conectar Google Agenda'),
+      h('button', { class: 'btn perigo mini', onclick: async () => {
+        if (!confirm(`Remover ${b.nome}? Os atendimentos e comissões dele continuam salvos.`)) return;
+        try { await api('DELETE', `/api/barbeiros/${b.id}`); aviso('Barbeiro removido.'); render(); } catch (e) { aviso(e.message, true); }
+      } }, 'Remover')),
+    !state.config.google_configurado ? h('p', { style: 'font-size:12px;margin-top:12px' }, 'Integração com Google ainda não configurada no servidor.') : null
+  );
+}
+
+function modalBarbeiro(b) {
+  const nome = h('input', { required: true, maxlength: 80, value: b ? b.nome : '' });
+  const tel = h('input', { type: 'tel', maxlength: 30, value: b ? b.telefone || '' : '' });
+  const email = h('input', { type: 'email', maxlength: 120, value: b ? b.email_google || '' : '', placeholder: 'nome@gmail.com' });
+  const erro = h('p', { class: 'erro-form' });
+  abrirModal(h('form', {
+    onsubmit: async (e) => {
+      e.preventDefault();
+      const corpo = { nome: nome.value, telefone: tel.value, email_google: email.value };
+      try {
+        if (b) await api('PUT', `/api/barbeiros/${b.id}`, corpo); else await api('POST', '/api/barbeiros', corpo);
+        fecharModal(); aviso('Barbeiro salvo.'); render();
+      } catch (err) { erro.textContent = err.message; }
+    },
+  },
+    h('h2', { id: 'modal-titulo' }, b ? 'Editar barbeiro' : 'Novo barbeiro'),
+    h('p', { class: 'modal-sub' }, ' '),
+    h('label', { class: 'campo' }, 'Nome', nome),
+    h('label', { class: 'campo' }, 'Telefone (opcional)', tel),
+    h('label', { class: 'campo' }, 'E-mail Google (para a Google Agenda)', email),
+    b ? h('p', { class: 'modal-sub', style: 'font-size:13px' }, 'Se trocar o e-mail, será preciso conectar o Google Agenda de novo.') : null,
+    erro,
+    h('div', { style: 'display:flex;gap:8px;justify-content:flex-end' },
+      h('button', { class: 'btn sec', type: 'button', onclick: fecharModal }, 'Cancelar'),
+      h('button', { class: 'btn', type: 'submit' }, 'Salvar'))
+  ));
+}
+
+// ───────── comissões ─────────
+async function telaComissoes() {
+  const agora = hoje();
+  state.de = state.de || agora.slice(0, 8) + '01';
+  state.ate = state.ate || agora;
+  const rel = await api('GET', `/api/relatorio?de=${state.de}&ate=${state.ate}`);
+  const t = rel.totais;
+
+  const filtro = h('div', { class: 'nav-dia' },
+    h('input', { type: 'date', class: 'entrada', value: state.de, 'aria-label': 'Data inicial', onchange: (e) => { if (e.target.value) { state.de = e.target.value; render(); } } }),
+    h('span', {}, 'até'),
+    h('input', { type: 'date', class: 'entrada', value: state.ate, 'aria-label': 'Data final', onchange: (e) => { if (e.target.value) { state.ate = e.target.value; render(); } } }),
+    h('button', { class: 'btn sec', onclick: () => { state.de = agora.slice(0, 8) + '01'; state.ate = agora; render(); } }, 'Este mês'));
+
+  const tabela = h('div', { class: 'tabela-wrap' }, h('table', {},
+    h('thead', {}, h('tr', {}, ['Barbeiro', 'Atendimentos concluídos', 'Faturado', `Comissão (${rel.comissao_percent}%)`, 'Agendados', 'Comissão prevista']
+      .map((x, i) => h('th', { class: i ? 'num' : '' }, x)))),
+    h('tbody', {}, rel.barbeiros.length ? rel.barbeiros.map((r) => h('tr', {},
+      h('td', {}, r.nome), h('td', { class: 'num' }, r.concluidos), h('td', { class: 'num' }, brl(r.faturado)),
+      h('td', { class: 'num ouro' }, brl(r.comissao)), h('td', { class: 'num' }, r.agendados), h('td', { class: 'num' }, brl(r.comissao_prevista))))
+      : h('tr', {}, h('td', { colspan: 6 }, 'Nenhum atendimento neste período.')))));
+
+  const lista = h('div', { class: 'tabela-wrap' }, h('table', {},
+    h('thead', {}, h('tr', {}, ['Data', 'Hora', 'Cliente', 'Barbeiro', 'Serviços', 'Total', 'Comissão', 'Situação'].map((x, i) => h('th', { class: i === 5 || i === 6 ? 'num' : '' }, x)))),
+    h('tbody', {}, rel.atendimentos.map((a) => h('tr', {},
+      h('td', {}, dataCurta(a.data)), h('td', {}, a.horario), h('td', {}, a.cliente_nome), h('td', {}, a.barbeiro_nome),
+      h('td', {}, a.itens.map((i) => i.nome).join(', ')), h('td', { class: 'num' }, brl(a.total)), h('td', { class: 'num ouro' }, brl(a.comissao)),
+      h('td', {}, a.status === 'concluido' ? 'Concluído' : 'Agendado'))))));
+
+  app.replaceChildren(
+    h('div', { class: 'cabeca' },
+      h('div', {}, h('h1', {}, 'Comissões'),
+        h('p', { class: 'sub' }, `Cada barbeiro recebe ${rel.comissao_percent}% do valor dos serviços que realiza. A comissão só entra no total quando o atendimento é marcado como concluído.`)),
+      filtro),
+    h('div', { class: 'totais' },
+      h('div', { class: 'total destaque' }, h('span', {}, 'Comissões a pagar'), h('strong', {}, brl(t.comissao))),
+      h('div', { class: 'total' }, h('span', {}, 'Faturado (concluídos)'), h('strong', {}, brl(t.faturado))),
+      h('div', { class: 'total' }, h('span', {}, 'Ainda agendado'), h('strong', {}, brl(t.previsto))),
+      h('div', { class: 'total' }, h('span', {}, 'Comissão prevista'), h('strong', {}, brl(t.comissao_prevista)))),
+    tabela,
+    rel.atendimentos.length ? h('details', { class: 'ate' }, h('summary', {}, `Todos os atendimentos do período (${rel.atendimentos.length})`), lista) : null
+  );
+}
+
+// ───────── início ─────────
+(async function iniciar() {
+  try {
+    state.config = await api('GET', '/api/config');
+    const p = new URLSearchParams(location.search);
+    if (p.get('google')) {
+      aviso(p.get('google') === 'ok' ? 'Google Agenda conectado.' : 'Não foi possível conectar o Google Agenda. Tente de novo.', p.get('google') !== 'ok');
+      history.replaceState({}, '', '/');
+      state.aba = 'barbeiros';
+      document.querySelectorAll('#abas button').forEach((b) => b.classList.toggle('ativa', b.dataset.aba === 'barbeiros'));
+    }
+    if (state.config.exige_senha && !localStorage.getItem('token')) return telaLogin();
+    if (!atende(state.data)) state.data = proximoDiaUtil(state.data, 1);
+    render();
+  } catch (e) {
+    // TypeError = nem chegou ao servidor; qualquer outro erro é uma mensagem do próprio sistema
+    app.replaceChildren(h('div', { class: 'vazio' }, e instanceof TypeError ? 'Não foi possível conectar ao servidor. Verifique sua conexão e se o servidor está no ar.' : e.message));
+  }
+})();

@@ -100,6 +100,7 @@ async function render() {
     if (state.aba === 'agenda') await telaAgenda();
     else if (state.aba === 'servicos') await telaServicos();
     else if (state.aba === 'barbeiros') await telaBarbeiros();
+    else if (state.aba === 'clientes') await telaClientes();
     else await telaComissoes();
   } catch (e) {
     if (e.message !== 'Faça login.') app.replaceChildren(h('div', { class: 'vazio' }, e.message));
@@ -177,6 +178,7 @@ async function telaAgenda() {
           ? h('button', { class: 'card-ag' + (a.status === 'concluido' ? ' concluido' : ''), onclick: () => modalAgendamento(ag, a) },
               h('b', {}, a.cliente_nome),
               h('small', {}, a.itens.map((i) => i.nome).join(', ')),
+              a.origem === 'cliente' ? h('small', { class: 'tag-online' }, 'Agendado pelo cliente') : null,
               h('div', { class: 'val' }, brl(a.total), a.status === 'concluido' ? ' · concluído' : ''))
           : h('button', { class: 'livre', onclick: () => modalAgendamento(ag, null, { barbeiro_id: b.id, horario: slot }) }, 'Livre · agendar')
       ));
@@ -431,6 +433,108 @@ function modalBarbeiro(b) {
     erro,
     h('div', { style: 'display:flex;gap:8px;justify-content:flex-end' },
       h('button', { class: 'btn sec', type: 'button', onclick: fecharModal }, 'Cancelar'),
+      h('button', { class: 'btn', type: 'submit' }, 'Salvar'))
+  ));
+}
+
+// ───────── clientes ─────────
+async function telaClientes() {
+  const link = `${location.origin}/agendar`;
+  const busca = h('input', {
+    type: 'search', class: 'entrada', placeholder: 'Buscar por nome ou celular', value: state.buscaCliente || '', 'aria-label': 'Buscar cliente',
+    oninput: (e) => {
+      state.buscaCliente = e.target.value;
+      clearTimeout(telaClientes.t);
+      telaClientes.t = setTimeout(carregar, 300); // só recarrega a lista, sem perder o foco do campo
+    },
+  });
+  const lista = h('div', {});
+
+  async function carregar() {
+    const n = (telaClientes.pedido = (telaClientes.pedido || 0) + 1);
+    let rows;
+    try { rows = await api('GET', `/api/clientes?busca=${encodeURIComponent(state.buscaCliente || '')}`); }
+    catch (e) { if (e.message !== 'Faça login.') lista.replaceChildren(h('div', { class: 'vazio' }, e.message)); return; }
+    if (n !== telaClientes.pedido) return;
+    lista.replaceChildren(rows.length
+      ? h('div', { class: 'tabela-wrap' }, h('table', {},
+          h('thead', {}, h('tr', {}, ['Cliente', 'Celular', 'Cadastro online', 'Atendimentos', 'Próximos', 'Último atendimento', 'Total gasto']
+            .map((x, i) => h('th', { class: i >= 3 && i !== 5 ? 'num' : '' }, x)))),
+          h('tbody', {}, rows.map((c) => h('tr', { class: 'clicavel', tabindex: 0, onclick: () => modalCliente(c.id), onkeydown: (e) => { if (e.key === 'Enter') modalCliente(c.id); } },
+            h('td', {}, c.nome), h('td', {}, c.telefone),
+            h('td', {}, c.tem_conta ? h('span', { class: 'selo ok' }, 'Sim') : h('span', { class: 'selo' }, 'Não')),
+            h('td', { class: 'num' }, c.concluidos), h('td', { class: 'num' }, c.proximos),
+            h('td', {}, c.ultimo ? dataCurta(c.ultimo) : '—'), h('td', { class: 'num ouro' }, brl(c.total_gasto)))))))
+      : h('div', { class: 'vazio' }, state.buscaCliente ? 'Nenhum cliente encontrado.' : 'Nenhum cliente ainda. Eles aparecem aqui quando se cadastram pelo link ou quando você agenda informando o celular.'));
+  }
+
+  app.replaceChildren(
+    h('div', { class: 'cabeca' },
+      h('div', {}, h('h1', {}, 'Clientes'),
+        h('p', { class: 'sub' }, 'Ficha de cada cliente com os atendimentos que já teve. Envie o link abaixo para seus clientes agendarem sozinhos.')),
+      h('div', { class: 'link-agendar' },
+        h('code', {}, link),
+        h('button', { class: 'btn sec mini', onclick: async () => {
+          try { await navigator.clipboard.writeText(link); aviso('Link copiado.'); } catch { prompt('Copie o link:', link); }
+        } }, 'Copiar link'),
+        h('a', { class: 'btn sec mini', href: '/agendar', target: '_blank', rel: 'noopener', style: 'text-decoration:none' }, 'Abrir'))),
+    h('div', { style: 'margin-bottom:16px;max-width:420px' }, busca),
+    lista
+  );
+  await carregar();
+}
+
+async function modalCliente(id) {
+  let d;
+  try { d = await api('GET', `/api/clientes/${id}`); } catch (e) { if (e.message !== 'Faça login.') aviso(e.message, true); return; }
+  const { cliente: c, agendamentos } = d;
+  const hojeStr = hoje();
+  const ord = [...agendamentos].sort((a, b) => (b.data + b.horario).localeCompare(a.data + a.horario));
+  const concluidos = agendamentos.filter((a) => a.status === 'concluido');
+  const proximos = agendamentos.filter((a) => a.status === 'agendado' && a.data >= hojeStr);
+  const situacao = { agendado: 'Agendado', concluido: 'Concluído', cancelado: 'Cancelado' };
+
+  const nome = h('input', { required: true, maxlength: 100, value: c.nome });
+  const tel = h('input', { type: 'tel', maxlength: 20, value: c.telefone });
+  const senha = h('input', { type: 'text', maxlength: 100, autocomplete: 'off', placeholder: 'Deixe vazio para não mudar' });
+  const erro = h('p', { class: 'erro-form' });
+
+  abrirModal(h('form', {
+    onsubmit: async (e) => {
+      e.preventDefault();
+      erro.textContent = '';
+      if (senha.value && senha.value.length < 6) { erro.textContent = 'A nova senha precisa ter pelo menos 6 caracteres.'; return; }
+      try {
+        await api('PUT', `/api/clientes/${c.id}`, { nome: nome.value, telefone: tel.value, nova_senha: senha.value || undefined });
+        fecharModal();
+        aviso(senha.value ? 'Cliente salvo. Passe a nova senha para ele.' : 'Cliente salvo.');
+        render();
+      } catch (err) { erro.textContent = err.message; }
+    },
+  },
+    h('h2', { id: 'modal-titulo' }, c.nome),
+    h('p', { class: 'modal-sub' }, `${c.telefone} · ${c.tem_conta ? 'tem cadastro online' : 'sem cadastro online'} · cliente desde ${dataCurta(c.criado_em.slice(0, 10))}`),
+    h('div', { class: 'mini-totais' },
+      h('span', {}, h('strong', {}, concluidos.length), 'atendimentos'),
+      h('span', {}, h('strong', {}, proximos.length), 'agendados'),
+      h('span', {}, h('strong', {}, brl(concluidos.reduce((s, a) => s + a.total, 0))), 'gastos')),
+    h('h3', { style: 'margin-bottom:8px' }, 'Atendimentos'),
+    ord.length
+      ? h('div', { class: 'tabela-wrap', style: 'margin-bottom:20px' }, h('table', {},
+          h('thead', {}, h('tr', {}, ['Data', 'Hora', 'Barbeiro', 'Serviços', 'Total', 'Situação'].map((x, i) => h('th', { class: i === 4 ? 'num' : '' }, x)))),
+          h('tbody', {}, ord.map((a) => h('tr', { class: a.status === 'cancelado' ? 'riscado' : '' },
+            h('td', {}, dataCurta(a.data)), h('td', {}, a.horario), h('td', {}, a.barbeiro_nome),
+            h('td', {}, a.itens.map((i) => i.nome).join(', ')), h('td', { class: 'num' }, brl(a.total)),
+            h('td', {}, (situacao[a.status] || a.status) + (a.origem === 'cliente' ? ' · online' : '')))))))
+      : h('p', { class: 'nota', style: 'margin-bottom:20px' }, 'Nenhum atendimento ainda.'),
+    h('h3', { style: 'margin-bottom:8px' }, 'Dados'),
+    h('div', { class: 'linha-campos' },
+      h('label', { class: 'campo' }, 'Nome', nome),
+      h('label', { class: 'campo' }, 'Celular', tel)),
+    h('label', { class: 'campo' }, 'Nova senha da área do cliente (se ele esqueceu)', senha),
+    erro,
+    h('div', { style: 'display:flex;gap:8px;justify-content:flex-end' },
+      h('button', { class: 'btn sec', type: 'button', onclick: fecharModal }, 'Fechar'),
       h('button', { class: 'btn', type: 'submit' }, 'Salvar'))
   ));
 }

@@ -3,7 +3,8 @@
   "outputDirectory": "public",
   "rewrites": [
     { "source": "/api/(.*)", "destination": "/api" },
-    { "source": "/oauth2callback", "destination": "/api" }
+    { "source": "/oauth2callback", "destination": "/api" },
+    { "source": "/agendar", "destination": "/agendar.html" }
   ],
   "functions": {
     "api/index.js": { "maxDuration": 30, "includeFiles": "lib/**" }

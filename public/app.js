@@ -2,7 +2,7 @@
 /* Barbearia Premium — front-end (JavaScript puro). Todos os dados vivem no servidor. */
 
 const app = document.getElementById('app');
-const state = { config: null, aba: 'agenda', data: hoje(), servicos: [], barbeiros: [] };
+const state = { config: null, aba: 'agenda', data: hoje(), de: inicioDoMes(hoje()), ate: hoje(), diaVisto: hoje(), servicos: [], barbeiros: [] };
 
 // ───────── utilidades ─────────
 function h(tag, attrs, ...filhos) {
@@ -23,9 +23,13 @@ function lerReais(s) {
   const n = Number(String(s).replace(/\./g, '').replace(',', '.').replace(/[^\d.]/g, ''));
   return Number.isFinite(n) ? Math.round(n * 100) : NaN;
 }
+/** Data de hoje (AAAA-MM-DD) pelo relógio e fuso do aparelho que está acessando o site. */
 function hoje() {
-  return new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo' }).format(new Date());
+  const d = new Date();
+  const p = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
 }
+const inicioDoMes = (d) => d.slice(0, 8) + '01';
 function somaDias(d, n) {
   const t = new Date(d + 'T12:00:00Z');
   t.setUTCDate(t.getUTCDate() + n);
@@ -141,7 +145,7 @@ async function telaAgenda() {
       h('button', { class: 'btn sec', 'aria-label': 'Dia anterior', onclick: () => { state.data = proximoDiaUtil(state.data, -1); render(); } }, '‹'),
       inputData,
       h('button', { class: 'btn sec', 'aria-label': 'Próximo dia', onclick: () => { state.data = proximoDiaUtil(state.data, 1); render(); } }, '›'),
-      h('button', { class: 'btn sec', onclick: () => { state.data = atende(hoje()) ? hoje() : proximoDiaUtil(hoje(), 1); render(); } }, 'Hoje')
+      h('button', { class: 'btn sec', onclick: () => { state.data = hoje(); render(); } }, 'Hoje')
     )
   );
 
@@ -385,7 +389,7 @@ function cartaoBarbeiro(b) {
     h('p', {}, b.email_google || 'E-mail Google não informado'),
     h('p', {}, b.telefone || 'Telefone não informado'),
     h('div', { class: 'acoes' },
-      h('button', { class: 'btn sec mini', onclick: () => { state.data = atende(hoje()) ? hoje() : proximoDiaUtil(hoje(), 1); irPara('agenda'); } }, 'Ver agenda'),
+      h('button', { class: 'btn sec mini', onclick: () => { state.data = hoje(); irPara('agenda'); } }, 'Ver agenda'),
       h('button', { class: 'btn sec mini', onclick: () => modalBarbeiro(b) }, 'Editar'),
       b.google_conectado
         ? h('button', { class: 'btn sec mini', onclick: async () => { await api('POST', `/api/google/desconectar/${b.id}`); aviso('Google Agenda desconectado.'); render(); } }, 'Desconectar Google')
@@ -429,7 +433,7 @@ function modalBarbeiro(b) {
 // ───────── comissões ─────────
 async function telaComissoes() {
   const agora = hoje();
-  state.de = state.de || agora.slice(0, 8) + '01';
+  state.de = state.de || inicioDoMes(agora);
   state.ate = state.ate || agora;
   const rel = await api('GET', `/api/relatorio?de=${state.de}&ate=${state.ate}`);
   const t = rel.totais;
@@ -438,7 +442,7 @@ async function telaComissoes() {
     h('input', { type: 'date', class: 'entrada', value: state.de, 'aria-label': 'Data inicial', onchange: (e) => { if (e.target.value) { state.de = e.target.value; render(); } } }),
     h('span', {}, 'até'),
     h('input', { type: 'date', class: 'entrada', value: state.ate, 'aria-label': 'Data final', onchange: (e) => { if (e.target.value) { state.ate = e.target.value; render(); } } }),
-    h('button', { class: 'btn sec', onclick: () => { state.de = agora.slice(0, 8) + '01'; state.ate = agora; render(); } }, 'Este mês'));
+    h('button', { class: 'btn sec', onclick: () => { state.de = inicioDoMes(hoje()); state.ate = hoje(); render(); } }, 'Este mês'));
 
   const tabela = h('div', { class: 'tabela-wrap' }, h('table', {},
     h('thead', {}, h('tr', {}, ['Barbeiro', 'Atendimentos concluídos', 'Faturado', `Comissão (${rel.comissao_percent}%)`, 'Agendados', 'Comissão prevista']
@@ -470,6 +474,23 @@ async function telaComissoes() {
   );
 }
 
+// ───────── virada do dia ─────────
+// Se o site ficar aberto de um dia para o outro (ou o celular voltar do bloqueio), as datas
+// da agenda e das comissões passam sozinhas para o novo dia.
+function conferirVirada() {
+  const d = hoje();
+  if (d === state.diaVisto) return;
+  state.diaVisto = d;
+  state.data = d;
+  state.de = inicioDoMes(d);
+  state.ate = d;
+  if (state.config && modal.hidden && !document.querySelector('form.login')) render();
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden) conferirVirada(); });
+window.addEventListener('focus', conferirVirada);
+window.addEventListener('pageshow', conferirVirada); // volta pelo botão "voltar" do navegador
+setInterval(conferirVirada, 60 * 1000);
+
 // ───────── início ─────────
 (async function iniciar() {
   try {
@@ -482,7 +503,6 @@ async function telaComissoes() {
       document.querySelectorAll('#abas button').forEach((b) => b.classList.toggle('ativa', b.dataset.aba === 'barbeiros'));
     }
     if (state.config.exige_senha && !localStorage.getItem('token')) return telaLogin();
-    if (!atende(state.data)) state.data = proximoDiaUtil(state.data, 1);
     render();
   } catch (e) {
     // TypeError = nem chegou ao servidor; qualquer outro erro é uma mensagem do próprio sistema

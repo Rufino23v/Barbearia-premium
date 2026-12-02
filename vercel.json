@@ -1,10 +1,11 @@
 {
+  "framework": null,
   "outputDirectory": "public",
   "rewrites": [
     { "source": "/api/(.*)", "destination": "/api" },
     { "source": "/oauth2callback", "destination": "/api" }
   ],
   "functions": {
-    "api/index.js": { "maxDuration": 30 }
+    "api/index.js": { "maxDuration": 30, "includeFiles": "lib/**" }
   }
 }

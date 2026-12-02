@@ -4,6 +4,34 @@
 const app = document.getElementById('app');
 const menu = document.getElementById('menu-cliente');
 const CHAVE_TOKEN = 'cliente_token';
+const CHAVE_LEMBRAR = 'cliente_lembrar';
+
+function lerToken() {
+  return localStorage.getItem(CHAVE_TOKEN) || sessionStorage.getItem(CHAVE_TOKEN) || '';
+}
+function salvarToken(token, lembrar) {
+  localStorage.removeItem(CHAVE_TOKEN);
+  sessionStorage.removeItem(CHAVE_TOKEN);
+  (lembrar ? localStorage : sessionStorage).setItem(CHAVE_TOKEN, token);
+}
+function limparToken() {
+  localStorage.removeItem(CHAVE_TOKEN);
+  sessionStorage.removeItem(CHAVE_TOKEN);
+}
+function lerLembrar() {
+  try {
+    const raw = localStorage.getItem(CHAVE_LEMBRAR);
+    if (!raw) return null;
+    const obj = JSON.parse(raw);
+    return obj && typeof obj.telefone === 'string' && typeof obj.senha === 'string' ? obj : null;
+  } catch { return null; }
+}
+function salvarLembrar(telefone, senha) {
+  localStorage.setItem(CHAVE_LEMBRAR, JSON.stringify({ telefone, senha }));
+}
+function limparLembrar() {
+  localStorage.removeItem(CHAVE_LEMBRAR);
+}
 
 // ───────── utilidades (todas como "function" para poderem ser usadas em qualquer ponto) ─────────
 function h(tag, attrs, ...filhos) {
@@ -55,15 +83,15 @@ async function api(metodo, url, corpo) {
   try {
     r = await fetch(url, {
       method: metodo,
-      headers: { 'Content-Type': 'application/json', 'x-cliente-token': localStorage.getItem(CHAVE_TOKEN) || '' },
+      headers: { 'Content-Type': 'application/json', 'x-cliente-token': lerToken() },
       body: corpo ? JSON.stringify(corpo) : undefined,
     });
   } catch {
     throw new Error('Sem conexão com o servidor. Verifique sua internet e tente de novo.');
   }
   const j = await r.json().catch(() => ({}));
-  if (r.status === 401 && !/\/(login|cadastro)$/.test(url)) {
-    localStorage.removeItem(CHAVE_TOKEN);
+  if (r.status === 401 && !/\/(login|cadastro|esqueci-senha|redefinir-senha)$/.test(url)) {
+    limparToken();
     telaEntrada('entrar', j.erro);
     throw new Error('sessao');
   }
@@ -85,7 +113,7 @@ function desenharMenu(logado) {
 
 async function sair() {
   try { await api('POST', '/api/cliente/sair'); } catch { /* ok */ }
-  localStorage.removeItem(CHAVE_TOKEN);
+  limparToken();
   telaEntrada('entrar');
 }
 
@@ -98,10 +126,16 @@ function mostrarErro(e) {
 function telaEntrada(modo = 'entrar', mensagem = '') {
   desenharMenu(false);
   const cadastro = modo === 'cadastro';
+  const salvo = !cadastro ? lerLembrar() : null;
   const nome = h('input', { required: true, maxlength: 100, autocomplete: 'name' });
-  const tel = campoTelefone();
-  const senha = h('input', { type: 'password', required: true, minlength: 6, maxlength: 100, autocomplete: cadastro ? 'new-password' : 'current-password' });
+  const tel = campoTelefone(salvo ? mascaraTelefone(salvo.telefone) : '');
+  const senha = h('input', {
+    type: 'password', required: true, minlength: 6, maxlength: 100,
+    autocomplete: cadastro ? 'new-password' : 'current-password',
+    value: salvo ? salvo.senha : '',
+  });
   const senha2 = h('input', { type: 'password', required: true, maxlength: 100, autocomplete: 'new-password' });
+  const lembrar = h('input', { type: 'checkbox', checked: cadastro ? true : !!salvo });
   const msg = h('p', { class: 'erro-form' }, mensagem || '');
   const botao = h('button', { class: 'btn largo', type: 'submit' }, cadastro ? 'Criar cadastro' : 'Entrar');
 
@@ -120,7 +154,9 @@ function telaEntrada(modo = 'entrar', mensagem = '') {
         const r = cadastro
           ? await api('POST', '/api/cliente/cadastro', { nome: nome.value, telefone: tel.value, senha: senha.value })
           : await api('POST', '/api/cliente/login', { telefone: tel.value, senha: senha.value });
-        localStorage.setItem(CHAVE_TOKEN, r.token);
+        salvarToken(r.token, lembrar.checked);
+        if (lembrar.checked) salvarLembrar(tel.value, senha.value);
+        else limparLembrar();
         aviso(cadastro ? `Cadastro criado. Bem-vindo, ${r.cliente.nome.split(' ')[0]}!` : `Olá, ${r.cliente.nome.split(' ')[0]}!`);
         if (cadastro) telaNovo(); else telaArea();
       } catch (err) {
@@ -140,12 +176,115 @@ function telaEntrada(modo = 'entrar', mensagem = '') {
     h('label', { class: 'campo' }, 'Celular (com DDD)', tel),
     h('label', { class: 'campo' }, cadastro ? 'Crie uma senha (mínimo 6 caracteres)' : 'Senha', senha),
     cadastro ? h('label', { class: 'campo' }, 'Repita a senha', senha2) : null,
+    h('label', { class: 'lembrar-linha' }, lembrar, h('span', {}, 'Lembrar celular e senha neste dispositivo')),
     msg,
     botao,
-    !cadastro ? h('p', { class: 'nota' }, 'Esqueceu a senha? Fale com a barbearia para criar uma nova.') : null
+    !cadastro
+      ? h('div', { class: 'acoes-entrada' },
+          h('button', { type: 'button', class: 'link-btn', onclick: () => telaRecuperarSenha(tel.value) }, 'Esqueceu a senha?'))
+      : null
   );
   app.replaceChildren(form);
-  (cadastro ? nome : tel).focus();
+  if (!salvo) (cadastro ? nome : tel).focus();
+}
+
+// ───────── recuperação de senha por SMS (código de 5 dígitos) ─────────
+function telaRecuperarSenha(telInicial = '') {
+  desenharMenu(false);
+  const tel = campoTelefone(telInicial ? mascaraTelefone(telInicial) : '');
+  const msg = h('p', { class: 'erro-form' });
+  const botao = h('button', { class: 'btn largo', type: 'submit' }, 'Enviar código por SMS');
+
+  const form = h('form', {
+    class: 'cartao-entrada', novalidate: true,
+    onsubmit: async (e) => {
+      e.preventDefault();
+      msg.textContent = '';
+      if (tel.value.replace(/\D/g, '').length < 10) { msg.textContent = 'Informe seu celular com DDD.'; return tel.focus(); }
+      botao.disabled = true;
+      try {
+        const r = await api('POST', '/api/cliente/esqueci-senha', { telefone: tel.value });
+        aviso('Código de 5 dígitos enviado por SMS.');
+        telaConfirmarCodigo(r.telefone || tel.value, r.modo_local ? r.codigo_local : null);
+      } catch (err) {
+        msg.textContent = err.message;
+        botao.disabled = false;
+      }
+    },
+  },
+    h('h1', {}, 'Recuperar senha'),
+    h('p', { class: 'sub' }, 'Confirme o número do seu celular cadastrado. Vamos enviar um código de verificação de 5 dígitos por SMS.'),
+    h('label', { class: 'campo' }, 'Celular cadastrado (com DDD)', tel),
+    msg,
+    botao,
+    h('div', { class: 'acoes-entrada' },
+      h('button', { type: 'button', class: 'link-btn', onclick: () => telaEntrada('entrar') }, 'Voltar para entrar'))
+  );
+  app.replaceChildren(form);
+  tel.focus();
+}
+
+function telaConfirmarCodigo(telefone, codigoLocal = null) {
+  desenharMenu(false);
+  const codigo = h('input', {
+    type: 'text', inputmode: 'numeric', autocomplete: 'one-time-code', maxlength: 5, required: true, placeholder: '00000',
+    oninput: (e) => { e.target.value = e.target.value.replace(/\D/g, '').slice(0, 5); },
+  });
+  const senha = h('input', { type: 'password', required: true, minlength: 6, maxlength: 100, autocomplete: 'new-password' });
+  const senha2 = h('input', { type: 'password', required: true, maxlength: 100, autocomplete: 'new-password' });
+  const msg = h('p', { class: 'erro-form' });
+  const avisoLocal = codigoLocal ? h('p', { class: 'nota aviso-local' }, `Modo de teste local — código SMS gerado: ${codigoLocal}`) : null;
+  const botao = h('button', { class: 'btn largo', type: 'submit' }, 'Confirmar e salvar nova senha');
+  const reenviar = h('button', {
+    type: 'button', class: 'link-btn',
+    onclick: async () => {
+      msg.textContent = '';
+      reenviar.disabled = true;
+      try {
+        const r = await api('POST', '/api/cliente/esqueci-senha', { telefone });
+        aviso('Novo código enviado por SMS.');
+        if (r.modo_local && avisoLocal) avisoLocal.textContent = `Modo de teste local — código SMS gerado: ${r.codigo_local}`;
+      } catch (err) { msg.textContent = err.message; }
+      reenviar.disabled = false;
+    },
+  }, 'Reenviar código');
+
+  const form = h('form', {
+    class: 'cartao-entrada', novalidate: true,
+    onsubmit: async (e) => {
+      e.preventDefault();
+      msg.textContent = '';
+      if (codigo.value.length !== 5) { msg.textContent = 'Digite os 5 dígitos do código recebido no SMS.'; return codigo.focus(); }
+      if (senha.value.length < 6) { msg.textContent = 'A nova senha precisa ter pelo menos 6 caracteres.'; return senha.focus(); }
+      if (senha.value !== senha2.value) { msg.textContent = 'As senhas não são iguais.'; return senha2.focus(); }
+      botao.disabled = true;
+      try {
+        const r = await api('POST', '/api/cliente/redefinir-senha', { telefone, codigo: codigo.value, nova_senha: senha.value });
+        const tinhaLembrar = !!lerLembrar();
+        salvarToken(r.token, tinhaLembrar);
+        if (tinhaLembrar) salvarLembrar(telefone, senha.value);
+        aviso('Senha atualizada com sucesso!');
+        telaArea();
+      } catch (err) {
+        msg.textContent = err.message;
+        botao.disabled = false;
+      }
+    },
+  },
+    h('h1', {}, 'Digite o código'),
+    h('p', { class: 'sub' }, `Enviamos um código de 5 dígitos por SMS para ${telefone}. Ele vale por 15 minutos.`),
+    avisoLocal,
+    h('label', { class: 'campo' }, 'Código de 5 dígitos', codigo),
+    h('label', { class: 'campo' }, 'Nova senha (mínimo 6 caracteres)', senha),
+    h('label', { class: 'campo' }, 'Repita a nova senha', senha2),
+    msg,
+    botao,
+    h('div', { class: 'acoes-entrada' },
+      reenviar,
+      h('button', { type: 'button', class: 'link-btn', onclick: () => telaRecuperarSenha(telefone) }, 'Trocar celular'))
+  );
+  app.replaceChildren(form);
+  codigo.focus();
 }
 
 // ───────── minha área ─────────
@@ -201,7 +340,16 @@ async function telaNovo() {
   desenharMenu(true);
   let info;
   try { info = await api('GET', '/api/publico/info'); } catch (e) { return mostrarErro(e); }
-  if (!localStorage.getItem(CHAVE_TOKEN)) return telaEntrada('entrar');
+  if (!lerToken()) return telaEntrada('entrar');
+  if (!info.agenda_aberta) {
+    app.replaceChildren(
+      h('div', { class: 'cabeca' },
+        h('div', {}, h('h1', {}, 'Agendamento fechado')),
+        h('button', { class: 'btn sec', type: 'button', onclick: () => telaArea() }, 'Voltar')),
+      h('div', { class: 'vazio' }, 'A agenda online está temporariamente fechada pela barbearia. Tente novamente mais tarde ou fale conosco.')
+    );
+    return;
+  }
   if (!info.barbeiros.length) {
     app.replaceChildren(h('div', { class: 'vazio' }, 'O agendamento online ainda não está disponível. Fale com a barbearia.'));
     return;
@@ -210,10 +358,12 @@ async function telaNovo() {
   const sel = new Set(); // ids dos serviços escolhidos — sem limite de quantidade
   let horario = null;
   let pedidoHorarios = 0;
-  const atende = (d) => info.dias.includes(diaSemana(d));
-  const ultimoDia = somaDias(info.hoje, info.dias_antecedencia);
-  let primeiro = info.hoje;
-  for (let i = 0; i < 7 && !atende(primeiro); i++) primeiro = somaDias(primeiro, 1);
+  const fechadas = new Set(info.datas_fechadas || []);
+  const dataMin = info.data_minima || info.hoje;
+  const atende = (d) => info.dias.includes(diaSemana(d)) && !fechadas.has(d);
+  const ultimoDia = somaDias(dataMin, info.dias_antecedencia);
+  let primeiro = dataMin;
+  for (let i = 0; i < 60 && !atende(primeiro) && primeiro < ultimoDia; i++) primeiro = somaDias(primeiro, 1);
 
   const totalEl = h('div', { class: 't' });
   const qtdEl = h('small', {});
@@ -246,7 +396,7 @@ async function telaNovo() {
   const selB = h('select', { onchange: carregarHorarios },
     h('option', { value: '' }, 'Sem preferência (qualquer barbeiro livre)'),
     info.barbeiros.map((b) => h('option', { value: b.id }, b.nome)));
-  const data = h('input', { type: 'date', min: info.hoje, max: ultimoDia, value: primeiro, required: true, onchange: carregarHorarios });
+  const data = h('input', { type: 'date', min: dataMin, max: ultimoDia, value: primeiro, required: true, onchange: carregarHorarios });
   const diaTexto = h('p', { class: 'dia-extenso' });
   const chips = h('div', { class: 'chips', role: 'group', 'aria-label': 'Horários' });
   const obs = h('textarea', { maxlength: 300, placeholder: 'Algum detalhe para o barbeiro? (opcional)' });
@@ -258,12 +408,17 @@ async function telaNovo() {
     const n = ++pedidoHorarios; // ignora respostas atrasadas se a pessoa trocar rápido de dia
     if (!d) { diaTexto.textContent = ''; chips.replaceChildren(); return; }
     diaTexto.textContent = extenso(d);
-    if (d < info.hoje || d > ultimoDia) { chips.replaceChildren(h('p', { class: 'nota' }, `Escolha uma data entre hoje e ${dataCurta(ultimoDia)}.`)); return; }
-    if (!atende(d)) { chips.replaceChildren(h('p', { class: 'nota' }, 'A barbearia atende de terça a sábado. Escolha outro dia.')); return; }
+    if (d < dataMin || d > ultimoDia) {
+      chips.replaceChildren(h('p', { class: 'nota' }, `Escolha uma data entre ${dataCurta(dataMin)} e ${dataCurta(ultimoDia)}.`));
+      return;
+    }
+    if (fechadas.has(d)) { chips.replaceChildren(h('p', { class: 'nota' }, 'A barbearia não abrirá nesta data. Escolha outro dia.')); return; }
+    if (!info.dias.includes(diaSemana(d))) { chips.replaceChildren(h('p', { class: 'nota' }, 'A barbearia não atende neste dia da semana (domingos e segundas fechados). Escolha outra data.')); return; }
     chips.replaceChildren(h('p', { class: 'nota' }, 'Carregando horários…'));
     try {
       const r = await api('GET', `/api/publico/horarios?data=${d}${selB.value ? `&barbeiro_id=${selB.value}` : ''}`);
       if (n !== pedidoHorarios) return;
+      if (r.agenda_fechada) { chips.replaceChildren(h('p', { class: 'nota' }, 'A agenda online foi fechada pela barbearia.')); return; }
       const livres = r.horarios.filter((x) => x.livre);
       if (!livres.length) { chips.replaceChildren(h('p', { class: 'nota' }, 'Não há horários livres neste dia. Tente outra data ou outro barbeiro.')); return; }
       chips.replaceChildren(...r.horarios.map((x) => h('button', {
@@ -309,6 +464,9 @@ async function telaNovo() {
     h('section', { class: 'passo' }, h('h2', {}, '2. Barbeiro'), h('label', { class: 'campo' }, 'Com quem você quer ser atendido?', selB)),
     h('section', { class: 'passo' },
       h('h2', {}, '3. Dia e horário'),
+      info.agenda_inicio && info.agenda_inicio > info.hoje
+        ? h('p', { class: 'nota' }, `Agendamentos online liberados a partir de ${dataCurta(info.agenda_inicio)}.`)
+        : null,
       h('label', { class: 'campo' }, 'Dia', data), diaTexto, chips),
     h('section', { class: 'passo' }, h('h2', {}, '4. Observação'), h('label', { class: 'campo' }, 'Opcional', obs)),
     erro,
@@ -322,5 +480,5 @@ async function telaNovo() {
 }
 
 // ───────── início ─────────
-if (localStorage.getItem(CHAVE_TOKEN)) telaArea();
+if (lerToken()) telaArea();
 else telaEntrada(new URLSearchParams(location.search).get('cadastro') !== null ? 'cadastro' : 'entrar');

@@ -215,6 +215,19 @@ tr.clicavel:hover td { background: var(--superficie-2); }
 .mini-totais strong { color: var(--texto); margin-right: 4px; }
 .modal-caixa table { min-width: 0; font-size: 13px; }
 .modal-caixa th, .modal-caixa td { padding: 8px 10px; }
+.selo.fechado { border-color: #5a2a22; color: var(--erro); }
+.lembrar-linha { display: flex; align-items: center; gap: 8px; margin: 4px 0 14px; font-size: 14px; color: var(--suave); cursor: pointer; }
+.lembrar-linha input { accent-color: var(--ouro); width: 17px; height: 17px; flex: none; }
+.acoes-entrada { display: flex; justify-content: center; gap: 18px; flex-wrap: wrap; margin-top: 14px; }
+.link-btn { background: none; border: 0; padding: 4px 2px; color: var(--ouro-claro); font-size: 14px; font-weight: 600; text-decoration: underline; text-underline-offset: 3px; }
+.link-btn:hover { color: var(--ouro); }
+.aviso-local { background: rgba(212,166,74,.1); border: 1px dashed var(--ouro-escuro); border-radius: var(--raio); padding: 8px 10px; color: var(--ouro-claro); }
+.dias-semana { display: flex; flex-wrap: wrap; gap: 6px; }
+.dia-item { display: inline-flex; align-items: center; gap: 6px; padding: 6px 10px; border: 1px solid var(--linha); border-radius: var(--raio); background: var(--superficie-2); cursor: pointer; font-size: 14px; }
+.dia-item.sel { border-color: var(--ouro-escuro); background: rgba(212,166,74,.1); color: var(--ouro-claro); }
+.dia-item input { accent-color: var(--ouro); }
+.datas-fechadas { display: flex; flex-wrap: wrap; gap: 6px; }
+.x-mini { background: none; border: 0; color: var(--erro); font-weight: 700; padding: 0 2px; }
 
 @media (max-width: 760px) {
   .topo-in { flex-wrap: wrap; gap: 0; padding: 0 12px; }

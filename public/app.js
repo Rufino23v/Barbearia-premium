@@ -136,7 +136,15 @@ function telaLogin() {
 async function telaAgenda() {
   const ag = await api('GET', `/api/agenda?data=${state.data}`);
   state.barbeiros = ag.barbeiros;
+  if (ag.config_agenda) state.config.dias = ag.config_agenda.dias;
   if (!state.servicos.length) state.servicos = await api('GET', '/api/servicos');
+
+  const cfg = ag.config_agenda;
+  const seloAgenda = cfg
+    ? cfg.agenda_aberta
+      ? h('span', { class: 'selo ok' }, cfg.agenda_inicio && cfg.agenda_inicio > hoje() ? `Online: abre em ${dataCurta(cfg.agenda_inicio)}` : 'Agenda online aberta')
+      : h('span', { class: 'selo fechado' }, 'Agenda online fechada')
+    : null;
 
   const inputData = h('input', {
     type: 'date', class: 'entrada', value: state.data, 'aria-label': 'Escolher data',
@@ -144,19 +152,20 @@ async function telaAgenda() {
   });
   const topo = h('div', { class: 'cabeca' },
     h('div', {},
-      h('h1', {}, 'Agenda'),
+      h('div', { style: 'display:flex;align-items:center;gap:10px;flex-wrap:wrap' }, h('h1', {}, 'Agenda'), seloAgenda),
       h('p', { class: 'dia-extenso' }, extenso(state.data))
     ),
     h('div', { class: 'nav-dia' },
       h('button', { class: 'btn sec', 'aria-label': 'Dia anterior', onclick: () => { state.data = proximoDiaUtil(state.data, -1); render(); } }, '‹'),
       inputData,
       h('button', { class: 'btn sec', 'aria-label': 'Próximo dia', onclick: () => { state.data = proximoDiaUtil(state.data, 1); render(); } }, '›'),
-      h('button', { class: 'btn sec', onclick: () => { state.data = hoje(); render(); } }, 'Hoje')
+      h('button', { class: 'btn sec', onclick: () => { state.data = hoje(); render(); } }, 'Hoje'),
+      cfg ? h('button', { class: 'btn sec', onclick: () => modalConfigAgenda(cfg) }, 'Configurar agenda') : null
     )
   );
 
   if (!ag.atende) {
-    app.replaceChildren(topo, h('div', { class: 'vazio' }, 'A barbearia não atende neste dia. Atendemos de terça a sábado — escolha outra data.'));
+    app.replaceChildren(topo, h('div', { class: 'vazio' }, 'A barbearia não atende neste dia. Escolha outra data ou ajuste em "Configurar agenda".'));
     return;
   }
   if (!ag.barbeiros.length) {
@@ -297,6 +306,76 @@ function modalAgendamento(ag, existente, novo) {
   if (!edicao) data.type = 'hidden';
   atualizarSoma();
   abrirModal(form);
+}
+
+function modalConfigAgenda(cfg) {
+  const nomesDias = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
+  const aberta = h('input', { type: 'checkbox', checked: !!cfg.agenda_aberta });
+  const inicio = h('input', { type: 'date', value: cfg.agenda_inicio || '' });
+  const diasSel = new Set(cfg.dias || [2, 3, 4, 5, 6]);
+  const fechadas = new Set(cfg.datas_fechadas || []);
+  const erro = h('p', { class: 'erro-form' });
+
+  const checksDias = h('div', { class: 'dias-semana' }, nomesDias.map((rotulo, i) => {
+    const cb = h('input', { type: 'checkbox', checked: diasSel.has(i) });
+    const item = h('label', { class: 'dia-item' + (diasSel.has(i) ? ' sel' : '') }, cb, h('span', {}, rotulo));
+    cb.addEventListener('change', () => {
+      if (cb.checked) diasSel.add(i); else diasSel.delete(i);
+      item.classList.toggle('sel', cb.checked);
+    });
+    return item;
+  }));
+
+  const novaData = h('input', { type: 'date', class: 'entrada' });
+  const listaFechadas = h('div', { class: 'datas-fechadas' });
+  const pintarFechadas = () => {
+    const ord = [...fechadas].sort();
+    listaFechadas.replaceChildren(
+      ...(ord.length
+        ? ord.map((d) => h('span', { class: 'selo' },
+            dataCurta(d) + ' ',
+            h('button', { type: 'button', class: 'x-mini', 'aria-label': `Liberar ${dataCurta(d)}`, onclick: () => { fechadas.delete(d); pintarFechadas(); } }, '×')))
+        : [h('span', { class: 'nota' }, 'Nenhuma data avulsa bloqueada.')])
+    );
+  };
+  pintarFechadas();
+
+  abrirModal(h('form', {
+    onsubmit: async (e) => {
+      e.preventDefault();
+      erro.textContent = '';
+      try {
+        await api('PUT', '/api/agenda/config', {
+          agenda_aberta: aberta.checked,
+          agenda_inicio: inicio.value || '',
+          dias: [...diasSel].sort(),
+          datas_fechadas: [...fechadas].sort(),
+        });
+        fecharModal();
+        aviso('Configuração da agenda salva.');
+        render();
+      } catch (err) { erro.textContent = err.message; }
+    },
+  },
+    h('h2', { id: 'modal-titulo' }, 'Abertura e fechamento da agenda'),
+    h('p', { class: 'modal-sub' }, 'Controle quando os clientes podem agendar pelo link /agendar.'),
+    h('label', { class: 'opcao' }, aberta,
+      h('span', { class: 'n' }, 'Agenda online aberta', h('small', {}, 'Desmarque para fechar temporariamente os agendamentos online.'))),
+    h('label', { class: 'campo', style: 'margin-top:14px' }, 'Liberar agendamentos online a partir de (opcional)', inicio),
+    h('div', { style: 'margin-bottom:14px' },
+      h('span', { style: 'display:block;font-size:13px;color:var(--suave);font-weight:600;margin-bottom:6px' }, 'Dias da semana com atendimento'),
+      checksDias),
+    h('div', { style: 'margin-bottom:14px' },
+      h('span', { style: 'display:block;font-size:13px;color:var(--suave);font-weight:600;margin-bottom:6px' }, 'Bloquear datas específicas (folgas/feriados)'),
+      h('div', { style: 'display:flex;gap:8px;align-items:center;margin-bottom:8px' },
+        novaData,
+        h('button', { type: 'button', class: 'btn sec mini', onclick: () => { if (novaData.value) { fechadas.add(novaData.value); novaData.value = ''; pintarFechadas(); } } }, 'Bloquear')),
+      listaFechadas),
+    erro,
+    h('div', { style: 'display:flex;gap:8px;justify-content:flex-end' },
+      h('button', { class: 'btn sec', type: 'button', onclick: fecharModal }, 'Cancelar'),
+      h('button', { class: 'btn', type: 'submit' }, 'Salvar'))
+  ));
 }
 
 // ───────── serviços e combos ─────────

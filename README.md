@@ -1,24 +1,87 @@
-# Barbearia Premium — sistema de agenda e comissões
+# Barbearia Premium — Sistema de Agenda, Clientes e Comissões
 
-Os dados ficam no **Turso** (banco SQLite na nuvem) e o sistema roda na **Vercel**. Assim a agenda é a mesma em qualquer computador ou celular e não se perde nada quando o site reinicia ou é atualizado.
+Sistema completo para gestão de barbearia com **painel administrativo (`/`)** e **área de agendamento online para clientes (`/agendar`)**.
+
+Os dados ficam salvos no **Turso** (SQLite na nuvem) e a aplicação roda na **Vercel** (função serverless + arquivos estáticos), sem depender de frameworks pesados. Também funciona 100% localmente no computador com SQLite nativo do Node.js.
+
+---
+
+## Funcionalidades
+
+### Painel da Barbearia (`/`)
+Protegido por senha (`ADMIN_PASSWORD`). Possui cinco abas:
+
+1. **Agenda**
+   - Grade diária de horários por barbeiro (`09:00` às `11:00` e `13:00` às `19:00`).
+   - Sempre abre na **data local do dispositivo** que está acessando e atualiza automaticamente na virada do dia se a aba ficar aberta.
+   - Criação, edição, remarcação, conclusão e cancelamento de atendimentos (com soma automática de serviços e ajuste na hora para serviços *"a partir de"*).
+   - Identificação visual de agendamentos feitos online (*"Agendado pelo cliente"*).
+   - **Configurar agenda (abertura e fechamento):**
+     - Abrir ou fechar a agenda online com um clique (sem bloquear o uso interno da agenda pelo administrador);
+     - Definir data inicial de liberação para clientes (padrão: `04/12/2026`);
+     - Escolher quais dias da semana atendem (padrão: terça a sábado, com domingos e segundas restritos);
+     - Bloquear datas específicas (folgas e feriados).
+2. **Serviços e combos**
+   - Cadastro e edição de procedimentos, combos premium e assinatura.
+   - Suporte a preço fixo ou *"a partir de"*.
+   - Já vem preenchido automaticamente no primeiro acesso.
+3. **Barbeiros**
+   - Cadastro, edição e remoção lógica (histórico e comissões são preservados).
+   - Conexão individual com o **Google Agenda** de cada barbeiro.
+4. **Clientes**
+   - Link pronto `/agendar` com botão **Copiar link** para enviar no WhatsApp/Instagram.
+   - Busca por nome ou número de celular.
+   - Ficha completa ao clicar no cliente: quantidade de atendimentos, agendamentos futuros, total gasto, histórico completo (concluídos, agendados e cancelados), edição de nome/celular e redefinição manual de senha.
+   - Agendamentos feitos pelo painel informando celular já criam e vinculam a ficha do cliente automaticamente.
+5. **Comissões**
+   - Cálculo automático de **40%** por atendimento, separado em **Comissões a pagar** (concluídos) e **Comissão prevista** (ainda agendados).
+   - Abre sempre do dia 1º do mês atual até o dia atual do dispositivo, com filtro livre por período.
+
+### Área do Cliente (`/agendar`)
+Acessível pelo celular ou computador sem precisar da senha do painel:
+
+- **Cadastro e login** por celular (com máscara automática) + senha (armazenada com hash `scrypt`).
+- **Lembrar celular e senha neste dispositivo:** mantém o cliente conectado e preenche os campos automaticamente quando marcado; se desmarcado, encerra a sessão ao fechar o navegador e limpa os dados salvos.
+- **Recuperação de senha ("Esqueceu a senha?"):** confirma o número de celular e envia um **código aleatório de 5 dígitos por SMS** (validade de 15 minutos, limite de 5 tentativas e intervalo de 1 minuto entre reenvios).
+- **Agendamento online:**
+  - Escolha de **quantos procedimentos, combos ou assinaturas quiser, sem limite**, com cálculo do total em tempo real;
+  - Escolha do barbeiro ou *"Sem preferência (qualquer barbeiro livre)"*;
+  - Exibe apenas horários realmente livres (sem expor dados de outros clientes), respeitando a data de abertura, dias da semana permitidos, datas bloqueadas e horários que já passaram;
+  - Salva o agendamento direto na agenda do SaaS (e no Google Agenda do barbeiro, se conectado).
+- **Meus agendamentos e cancelamento:**
+  - Lista próximos atendimentos com botão **Cancelar agendamento** (libera o horário na hora e remove o evento do Google Agenda);
+  - Exibe o histórico completo de atendimentos (inclusive os marcados anteriormente pela barbearia com o mesmo celular).
+
+---
+
+## Pré-requisitos e Necessidades
+
+| Recurso | Obrigatório? | Para quê |
+|---|---|---|
+| **Node.js 20+** (ou **22.5+** para rodar localmente sem Turso) | Sim | Executar o servidor localmente e na Vercel |
+| **Conta no Turso** (https://turso.tech) | Sim (produção) | Banco de dados SQLite na nuvem |
+| **Conta na Vercel** (https://vercel.com) + GitHub | Sim (produção) | Hospedagem do site e da API serverless |
+| **Google Cloud Console** (Calendar API) | Opcional | Sincronizar atendimentos na Google Agenda dos barbeiros |
+| **Twilio** (ou Webhook de SMS) | Opcional | Enviar SMS real de 5 dígitos na recuperação de senha |
+
+---
 
 ## Publicar na Vercel (passo a passo)
 
-### 1. Criar o banco no Turso
+### 1. Criar o banco de dados no Turso
 
-1. Crie uma conta em https://turso.tech e crie um banco (por exemplo `barbearia`). Escolha a região mais próxima do Brasil que estiver disponível.
-2. Anote duas coisas do banco:
-   - a **URL**, que começa com `libsql://`
-   - um **token de acesso** (gere no painel do banco)
+1. Crie uma conta em https://app.turso.tech e crie um banco (ex.: `barbearia`), escolhendo a região mais próxima do Brasil.
+2. No painel do banco, copie a **URL** (começa com `libsql://...`).
+3. Clique em **Create Token** (escolha **Expiration: Never** e acesso **Read & Write**) e copie o token (`eyJ...`).
 
-   Pelo terminal, o equivalente é:
-   ```bash
-   turso db create barbearia
-   turso db show barbearia --url
-   turso db tokens create barbearia
-   ```
+Pelo terminal (se usar a CLI do Turso):
+```bash
+turso db create barbearia
+turso db show barbearia --url
+turso db tokens create barbearia
+```
 
-Não precisa criar tabelas: o sistema cria tudo sozinho no primeiro acesso, já com os procedimentos, combos e a assinatura.
+> Não é necessário criar tabelas manualmente: no primeiro acesso o sistema cria todas as tabelas (`servicos`, `barbeiros`, `agendamentos`, `agendamento_itens`, `clientes`, `sessoes`, `sessoes_clientes`, `configuracoes`, `codigos_recuperacao`, `meta`), aplica migrações automáticas em bancos antigos e cadastra os serviços iniciais.
 
 ### 2. Subir o código para o GitHub
 
@@ -28,61 +91,137 @@ git commit -m "Barbearia Premium"
 git push
 ```
 
-### 3. Criar o projeto na Vercel
+### 3. Configurar o projeto na Vercel
 
-1. Em https://vercel.com, clique em **Add New → Project** e escolha o repositório.
-2. Em **Framework Preset**, deixe **Other**. Não precisa de comando de build (o `vercel.json` já configura tudo).
-3. Em **Environment Variables**, cadastre:
+1. Em https://vercel.com, clique em **Add New → Project** e importe o repositório.
+2. Em **Framework Preset**, deixe **Other** (não precisa de Build Command; o `vercel.json` já define `outputDirectory: "public"`, rewrites de `/api/*`, `/oauth2callback` e `/agendar`).
+3. Em **Settings → Environment Variables**, cadastre as variáveis necessárias (marque **Production**, **Preview** e **Development**):
 
-| Variável | Valor |
-|---|---|
-| `TURSO_DATABASE_URL` | a URL `libsql://...` do passo 1 |
-| `TURSO_AUTH_TOKEN` | o token do passo 1 |
-| `ADMIN_PASSWORD` | a senha de acesso ao sistema (use uma forte e longa) |
+| Variável | Obrigatória | Descrição |
+|---|---|---|
+| `TURSO_DATABASE_URL` | **Sim** | URL do banco Turso (`libsql://...`) |
+| `TURSO_AUTH_TOKEN` | **Sim** | Token de acesso Read & Write do Turso |
+| `ADMIN_PASSWORD` | **Sim** | Senha forte para entrar no painel da barbearia (`/`) |
+| `BASE_URL` | Opcional | URL pública sem `/` no final (ex.: `https://barbearia-premium.vercel.app`), útil se o Google OAuth reclamar do endereço de retorno |
+| `GOOGLE_CLIENT_ID` | Opcional | Client ID OAuth para Google Agenda |
+| `GOOGLE_CLIENT_SECRET` | Opcional | Client Secret OAuth para Google Agenda |
+| `TWILIO_ACCOUNT_SID` | Opcional | Account SID do Twilio (`AC...`) para envio de SMS |
+| `TWILIO_AUTH_TOKEN` | Opcional | Auth Token do Twilio para envio de SMS |
+| `TWILIO_FROM` | Opcional | Número Twilio remetente com `+` (ex.: `+15017122661`) |
+| `SMS_WEBHOOK_URL` | Opcional | Alternativa ao Twilio: endpoint HTTP que recebe `POST` JSON `{ telefone, mensagem }` |
+| `SMS_WEBHOOK_TOKEN` | Opcional | Token Bearer enviado no header `Authorization` do webhook de SMS |
 
-4. Clique em **Deploy**. Ao terminar, abra o endereço, digite a senha e cadastre os barbeiros.
+4. Clique em **Deploy**.
 
-Sem `ADMIN_PASSWORD` o sistema **se recusa a funcionar** na Vercel, de propósito: sem senha, qualquer pessoa com o link veria a agenda e o financeiro.
+> Sempre que adicionar ou alterar variáveis de ambiente depois, faça **Deployments → ⋯ → Redeploy** para a mudança passar a valer.
 
-Se mudar alguma variável depois, é preciso publicar de novo (**Deployments → Redeploy**) para valer.
+### 4. Verificar se está tudo certo (`/api/status`)
 
-## Google Agenda de cada barbeiro (opcional)
+Após o deploy, abra no navegador:
+```
+https://SEU-SITE.vercel.app/api/status
+```
+O endpoint mostra (sem exibir senhas nem tokens) se cada variável está configurada e se a conexão com o Turso funcionou:
+```json
+{
+  "na_vercel": true,
+  "variaveis": {
+    "TURSO_DATABASE_URL": true,
+    "TURSO_AUTH_TOKEN": true,
+    "ADMIN_PASSWORD": true,
+    "GOOGLE_CLIENT_ID": true,
+    "GOOGLE_CLIENT_SECRET": true,
+    "SMS_CONFIGURADO": true
+  },
+  "banco": { "ok": true, "modo": "Turso (nuvem)" }
+}
+```
+Se `"banco.ok"` for `false`, o campo `"erro"` indica exatamente o motivo (ex.: token expirado ou URL inválida).
 
-Cada barbeiro autoriza uma vez com a conta Google dele. Depois disso, cada atendimento vira um evento de 1 hora na agenda dele; ao remarcar ou cancelar, o evento acompanha.
+---
 
-Configuração única, feita por quem administra o sistema:
+## Integração com Google Agenda (opcional)
+
+Cada barbeiro conecta sua conta Google uma única vez. Depois disso, todo atendimento (criado pelo painel ou pelo cliente em `/agendar`) vira um evento de 1 hora na agenda dele e é atualizado ou removido automaticamente ao remarcar/cancelar.
 
 1. Acesse https://console.cloud.google.com e crie um projeto.
 2. Em **APIs e serviços → Biblioteca**, ative a **Google Calendar API**.
-3. Em **Tela de consentimento OAuth**, configure o app. Enquanto estiver em modo "teste", adicione o e-mail Google de cada barbeiro como **usuário de teste**.
-4. Em **Credenciais → Criar credenciais → ID do cliente OAuth** (tipo *Aplicativo da Web*), adicione este URI de redirecionamento: `https://SEU-ENDERECO.vercel.app/oauth2callback`.
-5. Na Vercel, cadastre `GOOGLE_CLIENT_ID` e `GOOGLE_CLIENT_SECRET`, e publique de novo. Se o Google reclamar do endereço de retorno, cadastre também `BASE_URL` com o endereço do site (sem `/` no final), por exemplo `https://barbearia-premium.vercel.app`.
-6. No sistema, na aba **Barbeiros**, cadastre o e-mail do barbeiro e clique em **Conectar Google Agenda**.
+3. Em **APIs e serviços → Tela de consentimento OAuth** (ou **Google Auth Platform → Público-alvo**):
+   - Configure o app;
+   - **Importante:** em modo *Teste*, o Google expira a autorização após **7 dias**. Para não precisar reconectar toda semana, clique em **Publicar app**. (No aviso *"O Google não verificou este app"*, o barbeiro clica em **Avançado → Acessar [app] → Continuar**; funciona para até 100 contas.)
+4. Em **Credenciais → Criar credenciais → ID do cliente OAuth** (*Aplicativo da Web*), adicione o URI de redirecionamento:
+   `https://SEU-SITE.vercel.app/oauth2callback`
+5. Cadastre `GOOGLE_CLIENT_ID` e `GOOGLE_CLIENT_SECRET` na Vercel e faça **Redeploy**.
+6. No painel, aba **Barbeiros**, informe o e-mail Google do barbeiro e clique em **Conectar Google Agenda**.
 
-## Testar no seu computador
+---
 
-Funciona sem instalar nada (Node.js 22.5 ou mais novo): os dados ficam no arquivo `data/barbearia.db`.
+## Integração com SMS via Twilio (opcional)
+
+Necessária para que o botão **"Esqueceu a senha?"** envie o código aleatório de 5 dígitos por SMS em produção.
+
+1. Crie uma conta em https://www.twilio.com/try-twilio e obtenha um número em **Get a Twilio phone number** (ex.: `+15017122661`).
+   - *Atenção:* na conta gratuita (*Trial*), o Twilio só envia SMS para números cadastrados em **Phone Numbers → Manage → Verified Caller IDs**. Para enviar para qualquer cliente, faça o **Upgrade** da conta no Twilio.
+2. **Libere envios para o Brasil:** vá em **Messaging → Settings → Geo Permissions**, marque **Brazil (+55)** e salve.
+3. No **Console Dashboard**, copie **Account SID**, **Auth Token** e **My Twilio phone number**.
+4. Cadastre `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN` e `TWILIO_FROM` na Vercel e faça **Redeploy**.
+5. Confira em `/api/status` se `"SMS_CONFIGURADO": true`.
+
+> **Alternativa sem Twilio:** você pode usar qualquer outro provedor (Zenvia, Comtele, Evolution/WhatsApp etc.) configurando `SMS_WEBHOOK_URL` (e opcionalmente `SMS_WEBHOOK_TOKEN`). O servidor enviará um `POST` JSON com `{ "telefone": "+5511999999999", "mensagem": "..." }`.
+
+---
+
+## Rodar e testar localmente
+
+Com **Node.js 22.5 ou mais novo**, funciona sem configurar nenhum serviço externo (os dados ficam em `data/barbearia.db`):
 
 ```bash
+npm install
 npm start
 ```
 
-Abra http://localhost:3000. Esse arquivo local é separado do banco da Vercel: os dados de um não aparecem no outro.
+- Painel administrativo: http://localhost:3000 (sem senha no modo local, a menos que defina `ADMIN_PASSWORD`)
+- Área do cliente: http://localhost:3000/agendar
+- Diagnóstico: http://localhost:3000/api/status
 
-Para testar o Turso no computador, rode `npm install` e inicie com as variáveis:
+No modo local, sem Twilio configurado, o **"Esqueceu a senha?"** entra em **modo de teste local**: imprime o código de 5 dígitos no terminal e o exibe na tela para você testar todo o fluxo sem pagar SMS.
 
-```bash
-TURSO_DATABASE_URL="libsql://..." TURSO_AUTH_TOKEN="..." ADMIN_PASSWORD="senha" npm start
+Para testar localmente conectado ao banco Turso da nuvem (PowerShell):
+```powershell
+$env:TURSO_DATABASE_URL="libsql://seu-banco.turso.io"
+$env:TURSO_AUTH_TOKEN="seu-token"
+$env:ADMIN_PASSWORD="sua-senha"
+npm start
 ```
 
-## Regras do sistema
+---
 
-- Atendimento de **terça a sábado**, nos horários 09h, 10h, 11h, 13h, 14h, 15h, 16h, 17h, 18h e 19h. Um barbeiro não pode ter dois clientes no mesmo horário (mesmo se duas pessoas tentarem ao mesmo tempo).
-- O valor de cada atendimento é a soma dos serviços escolhidos. Serviços "a partir de" (Luzes, Coloração, Selagem, Nevou) permitem ajustar o valor na hora.
-- Cada barbeiro recebe **40%** do valor do atendimento. Na aba **Comissões**, o valor "a pagar" soma só os atendimentos marcados como **concluídos**; os ainda agendados aparecem como "previsto".
-- Nada é apagado de verdade: cancelar um atendimento ou remover um barbeiro/serviço só o esconde, e o histórico e as comissões continuam corretos.
+## Estrutura do projeto
 
-## Cuidados
+```text
+├── api/
+│   └── index.js          # Ponto de entrada serverless da Vercel
+├── lib/
+│   ├── db.js             # Camada de banco (Turso via @libsql/client/web ou SQLite local)
+│   └── servidor.js       # Rotas da API, autenticação, agenda, clientes, Google Agenda e SMS
+├── public/
+│   ├── index.html        # Painel administrativo (/)
+│   ├── app.js            # Front-end do painel administrativo
+│   ├── agendar.html      # Área do cliente (/agendar)
+│   ├── agendar.js        # Front-end da área do cliente
+│   ├── styles.css        # Estilos compartilhados (tema escuro/dourado)
+│   └── logo.png          # Logotipo
+├── package.json          # Dependências (@libsql/client) e script npm start
+└── vercel.json           # Rewrites (/api/*, /oauth2callback, /agendar) e config da função
+```
 
-- Guarde bem o token do Turso e a senha do sistema; nunca coloque nos arquivos do código, só nas variáveis da Vercel.
-- Confira no site do Turso os limites do plano gratuito e como fazer cópias de segurança do banco.
+---
+
+## Regras de negócio e segurança
+
+- **Horários padrão:** `09:00`, `10:00`, `11:00`, `13:00`, `14:00`, `15:00`, `16:00`, `17:00`, `18:00`, `19:00`.
+- **Dias de atendimento padrão:** terça a sábado (domingos e segundas fechados), configuráveis pelo admin no botão **Configurar agenda**.
+- **Trava contra conflito:** índice único no banco impede dois clientes no mesmo barbeiro/dia/horário, mesmo em acessos simultâneos.
+- **Integridade de preços e histórico:** o servidor sempre calcula os preços pela tabela oficial (o cliente não pode alterar valores); cancelamentos e remoções são lógicos, preservando histórico e comissões.
+- **Isolamento de acesso:** o token do cliente (`x-cliente-token`) não acessa o painel admin e um cliente não consegue ver ou cancelar agendamentos de outro.
+- **Segredos:** nunca coloque tokens, chaves do Twilio/Google ou `ADMIN_PASSWORD` no código — use sempre as variáveis de ambiente da Vercel.

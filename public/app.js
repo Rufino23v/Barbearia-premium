@@ -152,7 +152,10 @@ async function telaAgenda() {
   });
   const topo = h('div', { class: 'cabeca' },
     h('div', {},
-      h('div', { style: 'display:flex;align-items:center;gap:10px;flex-wrap:wrap' }, h('h1', {}, 'Agenda'), seloAgenda),
+      h('div', { style: 'display:flex;align-items:center;gap:10px;flex-wrap:wrap' },
+        h('h1', {}, 'Agenda'),
+        seloAgenda,
+        ag.horarios_personalizados ? h('span', { class: 'selo' }, 'Horários ajustados neste dia') : null),
       h('p', { class: 'dia-extenso' }, extenso(state.data))
     ),
     h('div', { class: 'nav-dia' },
@@ -160,6 +163,7 @@ async function telaAgenda() {
       inputData,
       h('button', { class: 'btn sec', 'aria-label': 'Próximo dia', onclick: () => { state.data = proximoDiaUtil(state.data, 1); render(); } }, '›'),
       h('button', { class: 'btn sec', onclick: () => { state.data = hoje(); render(); } }, 'Hoje'),
+      ag.atende ? h('button', { class: 'btn sec', onclick: () => modalHorariosDia(ag) }, 'Horários do dia') : null,
       cfg ? h('button', { class: 'btn sec', onclick: () => modalConfigAgenda(cfg) }, 'Configurar agenda') : null
     )
   );
@@ -174,12 +178,20 @@ async function telaAgenda() {
       h('button', { class: 'btn', onclick: () => irPara('barbeiros') }, 'Cadastrar barbeiro')));
     return;
   }
+  if (!ag.slots.length) {
+    app.replaceChildren(topo, h('div', { class: 'vazio' },
+      'Nenhum horário ativo para este dia. ',
+      h('button', { class: 'btn sec', onclick: () => modalHorariosDia(ag) }, 'Adicionar horários')));
+    return;
+  }
 
+  const ativos = new Set(ag.slots_ativos || ag.slots);
   const grade = h('div', { class: 'grade', style: `grid-template-columns: 76px repeat(${ag.barbeiros.length}, minmax(190px, 1fr))` });
   grade.append(h('div', { class: 'g-cab' }));
   for (const b of ag.barbeiros) grade.append(h('div', { class: 'g-cab' }, h('span', { class: 'ponto' + (b.google_conectado ? ' on' : ''), title: b.google_conectado ? 'Google Agenda conectado' : 'Google Agenda não conectado' }), b.nome));
   for (const slot of ag.slots) {
-    grade.append(h('div', { class: 'g-hora' }, slot));
+    const ativo = ativos.has(slot);
+    grade.append(h('div', { class: 'g-hora', title: ativo ? '' : 'Horário retirado deste dia (mantido porque já há agendamento)' }, slot));
     for (const b of ag.barbeiros) {
       const a = ag.agendamentos.find((x) => x.barbeiro_id === b.id && x.horario === slot);
       grade.append(h('div', {},
@@ -189,7 +201,9 @@ async function telaAgenda() {
               h('small', {}, a.itens.map((i) => i.nome).join(', ')),
               a.origem === 'cliente' ? h('small', { class: 'tag-online' }, 'Agendado pelo cliente') : null,
               h('div', { class: 'val' }, brl(a.total), a.status === 'concluido' ? ' · concluído' : ''))
-          : h('button', { class: 'livre', onclick: () => modalAgendamento(ag, null, { barbeiro_id: b.id, horario: slot }) }, 'Livre · agendar')
+          : ativo
+            ? h('button', { class: 'livre', onclick: () => modalAgendamento(ag, null, { barbeiro_id: b.id, horario: slot }) }, 'Livre · agendar')
+            : h('div', { class: 'nota', style: 'text-align:center;padding-top:16px' }, '—')
       ));
     }
   }
@@ -308,12 +322,78 @@ function modalAgendamento(ag, existente, novo) {
   abrirModal(form);
 }
 
+function editorHorarios(iniciais) {
+  const conj = new Set(iniciais || []);
+  const campo = h('input', { type: 'time', class: 'entrada', 'aria-label': 'Novo horário' });
+  const lista = h('div', { class: 'datas-fechadas' });
+  const pintar = () => {
+    const ord = [...conj].sort();
+    lista.replaceChildren(
+      ...(ord.length
+        ? ord.map((hr) => h('span', { class: 'selo' },
+            hr + ' ',
+            h('button', { type: 'button', class: 'x-mini', 'aria-label': `Remover ${hr}`, onclick: () => { conj.delete(hr); pintar(); } }, '×')))
+        : [h('span', { class: 'nota' }, 'Nenhum horário selecionado.')])
+    );
+  };
+  const adicionar = () => {
+    const v = (campo.value || '').slice(0, 5);
+    if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(v)) return;
+    conj.add(v);
+    campo.value = '';
+    pintar();
+  };
+  pintar();
+  const el = h('div', {},
+    h('div', { style: 'display:flex;gap:8px;align-items:center;margin-bottom:8px' },
+      campo,
+      h('button', { type: 'button', class: 'btn sec mini', onclick: adicionar }, 'Adicionar horário')),
+    lista);
+  return { el, get: () => [...conj].sort() };
+}
+
+function modalHorariosDia(ag) {
+  const ed = editorHorarios(ag.slots_ativos || ag.slots);
+  const erro = h('p', { class: 'erro-form' });
+  const restaurar = async () => {
+    erro.textContent = '';
+    try {
+      await api('PUT', '/api/agenda/horarios', { data: ag.data, slots: null });
+      fecharModal();
+      aviso('Horários deste dia voltaram ao padrão.');
+      render();
+    } catch (err) { erro.textContent = err.message; }
+  };
+  abrirModal(h('form', {
+    onsubmit: async (e) => {
+      e.preventDefault();
+      erro.textContent = '';
+      try {
+        await api('PUT', '/api/agenda/horarios', { data: ag.data, slots: ed.get() });
+        fecharModal();
+        aviso(`Horários de ${dataCurta(ag.data)} salvos.`);
+        render();
+      } catch (err) { erro.textContent = err.message; }
+    },
+  },
+    h('h2', { id: 'modal-titulo' }, `Horários de ${dataCurta(ag.data)}`),
+    h('p', { class: 'modal-sub' }, `${extenso(ag.data)}. Adicione ou remova horários só para este dia (os agendamentos já marcados continuam visíveis).`),
+    ed.el,
+    erro,
+    h('div', { style: 'display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap;margin-top:18px' },
+      ag.horarios_personalizados ? h('button', { class: 'btn sec', type: 'button', onclick: restaurar }, 'Voltar ao padrão') : null,
+      h('button', { class: 'btn sec', type: 'button', onclick: fecharModal }, 'Cancelar'),
+      h('button', { class: 'btn', type: 'submit' }, 'Salvar horários'))
+  ));
+}
+
 function modalConfigAgenda(cfg) {
   const nomesDias = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
   const aberta = h('input', { type: 'checkbox', checked: !!cfg.agenda_aberta });
   const inicio = h('input', { type: 'date', value: cfg.agenda_inicio || '' });
   const diasSel = new Set(cfg.dias || [2, 3, 4, 5, 6]);
   const fechadas = new Set(cfg.datas_fechadas || []);
+  const edPadrao = editorHorarios(cfg.slots || state.config.slots);
   const erro = h('p', { class: 'erro-form' });
 
   const checksDias = h('div', { class: 'dias-semana' }, nomesDias.map((rotulo, i) => {
@@ -350,6 +430,7 @@ function modalConfigAgenda(cfg) {
           agenda_inicio: inicio.value || '',
           dias: [...diasSel].sort(),
           datas_fechadas: [...fechadas].sort(),
+          slots: edPadrao.get(),
         });
         fecharModal();
         aviso('Configuração da agenda salva.');
@@ -365,6 +446,9 @@ function modalConfigAgenda(cfg) {
     h('div', { style: 'margin-bottom:14px' },
       h('span', { style: 'display:block;font-size:13px;color:var(--suave);font-weight:600;margin-bottom:6px' }, 'Dias da semana com atendimento'),
       checksDias),
+    h('div', { style: 'margin-bottom:14px' },
+      h('span', { style: 'display:block;font-size:13px;color:var(--suave);font-weight:600;margin-bottom:6px' }, 'Horários padrão (todos os dias)'),
+      edPadrao.el),
     h('div', { style: 'margin-bottom:14px' },
       h('span', { style: 'display:block;font-size:13px;color:var(--suave);font-weight:600;margin-bottom:6px' }, 'Bloquear datas específicas (folgas/feriados)'),
       h('div', { style: 'display:flex;gap:8px;align-items:center;margin-bottom:8px' },

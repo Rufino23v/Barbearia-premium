@@ -69,7 +69,7 @@ label.campo { display: block; font-size: 13px; color: var(--suave); font-weight:
 .campo input:focus, .campo select:focus, .campo textarea:focus, .entrada:focus { border-color: var(--ouro); outline: none; }
 .campo textarea { resize: vertical; min-height: 64px; }
 .linha-campos { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
-input[type="date"] { color-scheme: dark; }
+input[type="date"], input[type="time"] { color-scheme: dark; }
 
 /* ── Agenda ── */
 .nav-dia { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }

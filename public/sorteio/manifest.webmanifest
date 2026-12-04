@@ -1,0 +1,19 @@
+{
+  "name": "Barbearia Premium — Sorteio",
+  "short_name": "Sorteio Premium",
+  "description": "Sorteio de procedimentos exclusivos da Barbearia Premium",
+  "start_url": "/sorteio/",
+  "scope": "/sorteio/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#050304",
+  "theme_color": "#050304",
+  "icons": [
+    {
+      "src": "/sorteio/logo.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}

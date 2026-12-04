@@ -1,0 +1,102 @@
+﻿<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#050304">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Sorteio Premium">
+  <title>Sorteio Â· Barbearia Premium</title>
+  <link rel="icon" href="/sorteio/logo.png">
+  <link rel="apple-touch-icon" href="/sorteio/logo.png">
+  <link rel="manifest" href="/sorteio/manifest.webmanifest">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@600;700&family=Manrope:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/sorteio/sorteio.css">
+</head>
+<body>
+  <div class="palco">
+    <header class="topo">
+      <button id="btn-instalar" class="btn-icone" type="button" title="Instalar no celular">Instalar app</button>
+      <button id="btn-som" class="btn-icone" type="button" aria-pressed="true" title="Ativar ou silenciar som">Som: ligado</button>
+    </header>
+
+    <section class="marca">
+      <img src="/sorteio/logo.png" alt="Barbearia Premium" class="logo">
+      <p class="subtitulo">Sorteio de Procedimento Exclusivo</p>
+    </section>
+
+    <section class="roleta-area" aria-label="Roleta de sorteio">
+      <div class="roleta-moldura">
+        <div class="ponteiro" aria-hidden="true"></div>
+        <canvas id="roleta" width="640" height="640" aria-label="Roleta com procedimentos"></canvas>
+        <button id="btn-centro" class="centro-roleta" type="button" aria-label="Girar roleta">
+          <span>GIRAR</span>
+        </button>
+      </div>
+      <p id="status-roleta" class="status" role="status" aria-live="polite"></p>
+      <button id="btn-girar" class="btn-ouro" type="button">Sortear procedimento</button>
+    </section>
+
+    <section class="filtros" aria-label="Procedimentos participantes">
+      <div class="filtros-cabeca">
+        <div>
+          <h2>Procedimentos no sorteio</h2>
+          <p class="dica">Toque para eliminar caso o cliente jÃ¡ tenha realizado.</p>
+        </div>
+        <button id="btn-restaurar" class="btn-texto" type="button" hidden>Restaurar todos</button>
+      </div>
+      <div id="lista-proc" class="lista-proc"></div>
+    </section>
+  </div>
+
+  <!-- Modal de resultado -->
+  <div id="modal-resultado" class="modal" hidden>
+    <div class="modal-fundo" data-fechar></div>
+    <div class="modal-caixa" role="dialog" aria-modal="true" aria-labelledby="res-titulo">
+      <canvas id="confete" class="confete" aria-hidden="true"></canvas>
+      <img src="/sorteio/logo.png" alt="Barbearia Premium" class="logo-mini">
+      <p class="res-tag">Procedimento sorteado</p>
+      <h2 id="res-titulo" class="res-nome"></h2>
+      <p class="res-sub">ParabÃ©ns! Aproveite seu atendimento na Barbearia Premium.</p>
+      <div class="res-acoes">
+        <button id="btn-marcar-feito" class="btn-ouro" type="button">Marcar como realizado</button>
+        <button id="btn-novo-cliente" class="btn-contorno" type="button">Novo sorteio (restaurar todos)</button>
+        <button class="btn-texto" type="button" data-fechar>Fechar</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal de instalaÃ§Ã£o (iOS e Android) -->
+  <div id="modal-instalar" class="modal" hidden>
+    <div class="modal-fundo" data-fechar></div>
+    <div class="modal-caixa instalar-caixa" role="dialog" aria-modal="true" aria-labelledby="inst-titulo">
+      <h2 id="inst-titulo">Instalar no celular</h2>
+      <p class="res-sub">Use como aplicativo em tela cheia, com o Ã­cone da Barbearia Premium e funcionamento offline.</p>
+      <div class="passo-inst">
+        <h3>iPhone / iPad (iOS)</h3>
+        <ol>
+          <li>Abra esta pÃ¡gina no <strong>Safari</strong>.</li>
+          <li>Toque no botÃ£o <strong>Compartilhar</strong> (quadrado com seta para cima).</li>
+          <li>Escolha <strong>Adicionar Ã  Tela de InÃ­cio</strong> e toque em <strong>Adicionar</strong>.</li>
+        </ol>
+      </div>
+      <div class="passo-inst">
+        <h3>Android</h3>
+        <ol>
+          <li>Abra esta pÃ¡gina no <strong>Chrome</strong>.</li>
+          <li>Toque no menu <strong>â‹®</strong> (trÃªs pontinhos) no canto superior.</li>
+          <li>Toque em <strong>Instalar aplicativo</strong> ou <strong>Adicionar Ã  tela inicial</strong>.</li>
+        </ol>
+      </div>
+      <button class="btn-ouro" type="button" data-fechar>Entendi</button>
+    </div>
+  </div>
+
+  <script src="/sorteio/sorteio.js"></script>
+</body>
+</html>
+
+

@@ -1,0 +1,12 @@
+{
+  "appId": "com.barbeariapremium.sorteio",
+  "appName": "Sorteio Barbearia Premium",
+  "webDir": "www",
+  "backgroundColor": "#050304",
+  "android": {
+    "backgroundColor": "#050304"
+  },
+  "ios": {
+    "backgroundColor": "#050304"
+  }
+}

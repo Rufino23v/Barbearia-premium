@@ -2,8 +2,8 @@
 /* Barbearia Premium â€” App de Sorteio (PWA para iOS e Android). */
 
 const PROCEDIMENTOS = [
-  { id: 'hidratacao', nome: 'HidrataÃ§Ã£o', linhas: ['HidrataÃ§Ã£o'], cor1: '#1d150e', cor2: '#120d09' },
-  { id: 'depilacao', nome: 'DepilaÃ§Ã£o Nasal', linhas: ['DepilaÃ§Ã£o', 'Nasal'], cor1: '#281d11', cor2: '#16100a' },
+  { id: 'hidratação', nome: 'Hidratação', linhas: ['Hidratação'], cor1: '#1d150e', cor2: '#120d09' },
+  { id: 'depilação', nome: 'Depilação Nasal', linhas: ['Depilação', 'Nasal'], cor1: '#281d11', cor2: '#16100a' },
   { id: 'limpeza', nome: 'Limpeza de Pele', linhas: ['Limpeza', 'de Pele'], cor1: '#19120c', cor2: '#0f0b08' },
 ];
 
@@ -202,7 +202,7 @@ function desenharLista() {
       nome.textContent = p.nome;
       const tag = document.createElement('span');
       tag.className = 'tag';
-      tag.textContent = fora ? 'âœ• JÃ¡ realizado' : 'âœ“ No sorteio';
+      tag.textContent = fora ? 'já realizado' : ' No sorteio';
       btn.append(nome, tag);
       btn.addEventListener('click', () => {
         if (girando) return;
@@ -227,7 +227,7 @@ function atualizarTela() {
   if (lista.length === 0) {
     statusEl.textContent = 'Todos os procedimentos foram eliminados. Reative ao menos um para sortear.';
   } else if (lista.length === 1) {
-    statusEl.textContent = `Apenas 1 procedimento disponÃ­vel: ${lista[0].nome}.`;
+    statusEl.textContent = `Apenas 1 procedimento disponi­vel: ${lista[0].nome}.`;
   } else {
     statusEl.textContent = `${lista.length} procedimentos no sorteio.`;
   }
@@ -240,7 +240,7 @@ function sortear() {
   girando = true;
   btnGirar.disabled = true;
   btnCentro.disabled = true;
-  statusEl.textContent = 'Sorteandoâ€¦';
+  statusEl.textContent = 'Sorteando¦';
 
   const escolhidoIdx = aleatorioSeguro(lista.length);
   const escolhido = lista[escolhidoIdx];

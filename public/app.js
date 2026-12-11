@@ -2,7 +2,37 @@
 /* Barbearia Premium — front-end (JavaScript puro). Todos os dados vivem no servidor. */
 
 const app = document.getElementById('app');
-const state = { config: null, aba: 'agenda', data: hoje(), diaVisto: hoje(), servicos: [], barbeiros: [] };
+const state = {
+  config: null, aba: 'agenda', data: hoje(), diaVisto: hoje(),
+  caixaData: hoje(), caixaModo: 'dia',
+  servicos: [], produtos: [], barbeiros: [], recepcionistas: [],
+};
+
+const FORMAS_PAG = [
+  ['debito', 'Débito'],
+  ['credito', 'Crédito'],
+  ['pix', 'Pix'],
+  ['dinheiro', 'Dinheiro'],
+];
+const NOME_FORMA = Object.fromEntries(FORMAS_PAG);
+const nomeForma = (f) => NOME_FORMA[f] || 'Não informado';
+function precoNaData(s, dataStr) {
+  const diasAlto = (state.config && state.config.dias_preco_alto) || [4, 5, 6];
+  if (s.preco_qui_sab != null && dataStr && diasAlto.includes(diaSemana(dataStr))) return s.preco_qui_sab;
+  return s.preco;
+}
+function mascaraTelefone(v) {
+  const d = String(v || '').replace(/\D/g, '').slice(0, 11);
+  if (d.length <= 2) return d.length ? `(${d}` : '';
+  if (d.length <= 6) return `(${d.slice(0, 2)}) ${d.slice(2)}`;
+  if (d.length <= 10) return `(${d.slice(0, 2)}) ${d.slice(2, 6)}-${d.slice(6)}`;
+  return `(${d.slice(0, 2)}) ${d.slice(2, 7)}-${d.slice(7)}`;
+}
+function mesExtenso(ym) {
+  if (!ym) return '';
+  const [a, m] = ym.split('-').map(Number);
+  return new Date(Date.UTC(a, m - 1, 1)).toLocaleDateString('pt-BR', { month: 'long', year: 'numeric', timeZone: 'UTC' });
+}
 
 // ───────── utilidades ─────────
 function h(tag, attrs, ...filhos) {
@@ -98,6 +128,7 @@ function irPara(aba) {
 async function render() {
   try {
     if (state.aba === 'agenda') await telaAgenda();
+    else if (state.aba === 'caixa') await telaCaixa();
     else if (state.aba === 'servicos') await telaServicos();
     else if (state.aba === 'barbeiros') await telaBarbeiros();
     else if (state.aba === 'clientes') await telaClientes();
@@ -208,9 +239,11 @@ async function telaAgenda() {
         a
           ? h('button', { class: 'card-ag' + (a.status === 'concluido' ? ' concluido' : ''), onclick: () => modalAgendamento(ag, a) },
               h('b', {}, a.cliente_nome),
-              h('small', {}, a.itens.map((i) => i.nome).join(', ')),
+              h('small', {}, a.itens.map((i) => i.nome).join(', ') + (a.produtos && a.produtos.length ? ` + ${a.produtos.length} prod.` : '')),
               a.origem === 'cliente' ? h('small', { class: 'tag-online' }, 'Agendado pelo cliente') : null,
-              h('div', { class: 'val' }, brl(a.total), a.status === 'concluido' ? ' · concluído' : ''))
+              h('div', { class: 'val' },
+                brl(a.total_geral != null ? a.total_geral : a.total),
+                a.status === 'concluido' ? ` · ${nomeForma(a.forma_pagamento)}` : ''))
           : ativo
             ? h('button', { class: 'livre', onclick: () => modalAgendamento(ag, null, { barbeiro_id: b.id, horario: slot }) }, 'Livre · agendar')
             : h('div', { class: 'nota', style: 'text-align:center;padding-top:16px' }, '—')
@@ -218,11 +251,13 @@ async function telaAgenda() {
     }
   }
 
-  const total = ag.agendamentos.reduce((s, a) => s + a.total, 0);
+  const totalServ = ag.agendamentos.reduce((s, a) => s + a.total, 0);
+  const totalProd = ag.agendamentos.reduce((s, a) => s + (a.total_produtos || 0), 0);
+  const totalCom = ag.agendamentos.reduce((s, a) => s + a.comissao + (a.comissao_produtos || 0), 0);
   const resumo = h('div', { class: 'resumo-dia' },
     h('span', {}, h('strong', {}, ag.agendamentos.length), ag.agendamentos.length === 1 ? 'cliente no dia' : 'clientes no dia'),
-    h('span', {}, h('strong', {}, brl(total)), 'em atendimentos'),
-    h('span', {}, h('strong', {}, brl(ag.agendamentos.reduce((s, a) => s + a.comissao, 0))), `de comissão (${state.config.comissao_percent}%)`)
+    h('span', {}, h('strong', {}, brl(totalServ + totalProd)), totalProd ? 'em serviços + produtos' : 'em atendimentos'),
+    h('span', {}, h('strong', {}, brl(totalCom)), 'de comissão estimada')
   );
   app.replaceChildren(topo, h('div', { class: 'grade-wrap' }, grade), resumo);
 }
@@ -233,7 +268,10 @@ function modalAgendamento(ag, existente, novo) {
   if (edicao) existente.itens.forEach((i) => i.servico_id && sel.set(i.servico_id, i.preco));
 
   const nome = h('input', { required: true, maxlength: 100, value: edicao ? existente.cliente_nome : '', autocomplete: 'off' });
-  const tel = h('input', { type: 'tel', maxlength: 30, value: edicao ? existente.cliente_telefone || '' : '', autocomplete: 'off' });
+  const tel = h('input', {
+    type: 'tel', maxlength: 30, value: edicao ? existente.cliente_telefone || '' : '', autocomplete: 'off',
+    oninput: (e) => { e.target.value = mascaraTelefone(e.target.value); },
+  });
   const obs = h('textarea', { maxlength: 300 }, edicao ? existente.observacao || '' : '');
   const data = h('input', { type: 'date', value: edicao ? existente.data : ag.data, required: true });
   const selB = h('select', {}, ag.barbeiros.map((b) => h('option', { value: b.id, selected: b.id === (edicao ? existente.barbeiro_id : novo.barbeiro_id) }, b.nome)));
@@ -244,21 +282,27 @@ function modalAgendamento(ag, existente, novo) {
   };
   const selH = h('select', {}, opcoesHorario(edicao ? existente.barbeiro_id : novo.barbeiro_id)
     .map((s) => h('option', { value: s, selected: s === (edicao ? existente.horario : novo.horario) }, s)));
-  selB.addEventListener('change', () => {
-    const escolhido = selH.value;
-    const ops = opcoesHorario(selB.value);
-    selH.replaceChildren(...ops.map((s) => h('option', { value: s, selected: s === escolhido }, s)));
-  });
+
+  const pctDoBarbeiro = () => (ag.comissao_por_barbeiro && ag.comissao_por_barbeiro[String(selB.value)]) || 40;
   const erro = h('p', { class: 'erro-form' });
   const totalEl = h('div', { class: 't' });
   const comEl = h('small', {});
 
   const atualizarSoma = () => {
     const t = [...sel.values()].reduce((s, v) => s + (Number.isFinite(v) ? v : 0), 0);
+    const pct = pctDoBarbeiro();
     totalEl.textContent = brl(t);
-    comEl.textContent = `Barbeiro recebe ${brl(Math.round((t * state.config.comissao_percent) / 100))} (${state.config.comissao_percent}%)`;
+    comEl.textContent = `Barbeiro recebe ${brl(Math.round((t * pct) / 100))} (${pct}%)`;
   };
 
+  selB.addEventListener('change', () => {
+    const escolhido = selH.value;
+    const ops = opcoesHorario(selB.value);
+    selH.replaceChildren(...ops.map((s) => h('option', { value: s, selected: s === escolhido }, s)));
+    atualizarSoma();
+  });
+
+  const pintores = [];
   const grupos = [['procedimento', 'Procedimentos'], ['combo', 'Combos premium'], ['assinatura', 'Assinatura']];
   const listas = grupos.map(([cat, titulo]) => {
     const itens = state.servicos.filter((s) => s.categoria === cat);
@@ -268,6 +312,7 @@ function modalAgendamento(ag, existente, novo) {
       const preco = h('span', { class: 'p' });
       const linha = h('label', { class: 'opcao' + (sel.has(s.id) ? ' sel' : '') });
       const pintarPreco = () => {
+        const pAtual = precoNaData(s, data.value);
         preco.replaceChildren();
         if (s.a_partir && sel.has(s.id)) {
           const campo = h('input', {
@@ -276,10 +321,14 @@ function modalAgendamento(ag, existente, novo) {
             oninput: (e) => { sel.set(s.id, lerReais(e.target.value)); atualizarSoma(); },
           });
           preco.append('R$ ', campo);
-        } else preco.append((s.a_partir ? 'a partir de ' : '') + brl(s.preco));
+        } else preco.append((s.a_partir ? 'a partir de ' : '') + brl(pAtual));
       };
+      pintores.push(() => {
+        if (sel.has(s.id) && !s.a_partir) sel.set(s.id, precoNaData(s, data.value));
+        pintarPreco();
+      });
       cb.addEventListener('change', () => {
-        if (cb.checked) sel.set(s.id, s.preco); else sel.delete(s.id);
+        if (cb.checked) sel.set(s.id, precoNaData(s, data.value)); else sel.delete(s.id);
         linha.classList.toggle('sel', cb.checked);
         pintarPreco();
         atualizarSoma();
@@ -290,20 +339,29 @@ function modalAgendamento(ag, existente, novo) {
     }));
   });
 
-  const salvar = async (extra = {}) => {
+  data.addEventListener('change', () => {
+    pintores.forEach((fn) => fn());
+    atualizarSoma();
+  });
+
+  const montarCorpo = () => {
     erro.textContent = '';
-    if (!sel.size) { erro.textContent = 'Selecione ao menos um serviço.'; return; }
-    if ([...sel.values()].some((v) => !Number.isFinite(v) || v < 0)) { erro.textContent = 'Confira o valor dos serviços "a partir de".'; return; }
-    if (!nome.value.trim()) { erro.textContent = 'Informe o nome do cliente.'; nome.focus(); return; }
-    const corpo = {
+    if (!sel.size) { erro.textContent = 'Selecione ao menos um serviço.'; return null; }
+    if ([...sel.values()].some((v) => !Number.isFinite(v) || v < 0)) { erro.textContent = 'Confira o valor dos serviços "a partir de".'; return null; }
+    if (!nome.value.trim()) { erro.textContent = 'Informe o nome do cliente.'; nome.focus(); return null; }
+    return {
       barbeiro_id: Number(selB.value), data: data.value, horario: selH.value,
       cliente_nome: nome.value, cliente_telefone: tel.value, observacao: obs.value,
       itens: [...sel].map(([servico_id, preco]) => ({ servico_id, preco })),
-      ...extra,
     };
+  };
+
+  const salvar = async (extra = {}) => {
+    const corpo = montarCorpo();
+    if (!corpo) return;
     try {
-      if (edicao) await api('PUT', `/api/agendamentos/${existente.id}`, corpo);
-      else await api('POST', '/api/agendamentos', corpo);
+      if (edicao) await api('PUT', `/api/agendamentos/${existente.id}`, { ...corpo, ...extra });
+      else await api('POST', '/api/agendamentos', { ...corpo, ...extra });
       fecharModal();
       if (corpo.data !== state.data) state.data = corpo.data;
       aviso(edicao ? 'Atendimento atualizado.' : 'Atendimento agendado.');
@@ -311,20 +369,39 @@ function modalAgendamento(ag, existente, novo) {
     } catch (e) { erro.textContent = e.message; }
   };
 
+  const abrirConclusao = () => {
+    const corpo = montarCorpo();
+    if (!corpo) return;
+    modalConcluirAtendimento(ag, existente, corpo);
+  };
+
+  const resumoConcluido = edicao && existente.status === 'concluido'
+    ? h('div', { class: 'prod-add-box', style: 'margin-bottom:14px' },
+        h('div', { style: 'display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px' },
+          h('strong', {}, 'Atendimento concluído'),
+          h('span', { class: 'selo ok' }, `Pagamento: ${nomeForma(existente.forma_pagamento)}`)),
+        existente.produtos && existente.produtos.length
+          ? h('div', { style: 'margin-top:8px;font-size:13px;color:var(--suave)' },
+              'Produtos: ' + existente.produtos.map((p) => `${p.quantidade}× ${p.nome} (${brl(p.total)} · ${nomeForma(p.forma_pagamento)})`).join(', '))
+          : h('div', { style: 'margin-top:4px;font-size:12px;color:var(--suave)' }, 'Nenhum produto adicionado.'))
+    : null;
+
   const botoes = h('div', { class: 'btns' },
     edicao && h('button', { class: 'btn perigo', type: 'button', onclick: async () => {
       if (!confirm(`Cancelar o atendimento de ${existente.cliente_nome}?`)) return;
       try { await api('DELETE', `/api/agendamentos/${existente.id}`); fecharModal(); aviso('Atendimento cancelado.'); render(); }
       catch (e) { erro.textContent = e.message; }
-    } }, 'Cancelar atendimento'),
-    edicao && existente.status !== 'concluido' && h('button', { class: 'btn sec', type: 'button', onclick: () => salvar({ status: 'concluido' }) }, 'Marcar como concluído'),
+    } }, 'Cancelar'),
+    edicao && existente.status !== 'concluido' && h('button', { class: 'btn sec', type: 'button', onclick: abrirConclusao }, 'Concluir atendimento'),
+    edicao && existente.status === 'concluido' && h('button', { class: 'btn sec', type: 'button', onclick: abrirConclusao }, 'Pagamento / Produtos'),
     edicao && existente.status === 'concluido' && h('button', { class: 'btn sec', type: 'button', onclick: () => salvar({ status: 'agendado' }) }, 'Reabrir'),
-    h('button', { class: 'btn', type: 'submit' }, edicao ? 'Salvar alterações' : 'Agendar')
+    h('button', { class: 'btn', type: 'submit' }, edicao ? 'Salvar' : 'Agendar')
   );
 
   const form = h('form', { onsubmit: (e) => { e.preventDefault(); salvar(); }, novalidate: true },
     h('h2', { id: 'modal-titulo' }, edicao ? 'Atendimento' : 'Novo atendimento'),
     h('p', { class: 'modal-sub' }, edicao ? `Agendado para ${dataCurta(existente.data)} às ${existente.horario}` : `${extenso(ag.data)}`),
+    resumoConcluido,
     h('div', { class: 'linha-campos' },
       h('label', { class: 'campo' }, 'Nome do cliente', nome),
       h('label', { class: 'campo' }, 'Telefone (opcional)', tel)),
@@ -332,7 +409,7 @@ function modalAgendamento(ag, existente, novo) {
       h('label', { class: 'campo' }, 'Barbeiro', selB),
       h('label', { class: 'campo' }, 'Horário', selH)),
     edicao && h('label', { class: 'campo' }, 'Data', data),
-    h('p', { class: 'modal-sub', style: 'margin-bottom:8px' }, 'Serviços realizados'),
+    h('p', { class: 'modal-sub', style: 'margin-bottom:8px' }, 'Serviços (produtos são adicionados apenas na conclusão)'),
     listas,
     h('label', { class: 'campo' }, 'Observação (opcional)', obs),
     erro,
@@ -341,6 +418,490 @@ function modalAgendamento(ag, existente, novo) {
   if (!edicao) data.type = 'hidden';
   atualizarSoma();
   abrirModal(form);
+}
+
+async function modalConcluirAtendimento(ag, existente, corpo) {
+  if (!state.produtos.length) state.produtos = await api('GET', '/api/produtos');
+  if (!state.recepcionistas.length) state.recepcionistas = await api('GET', '/api/recepcionistas');
+
+  let formaSel = existente.forma_pagamento || '';
+  const itensProd = (existente.produtos || []).map((p) => ({
+    produto_id: p.produto_id,
+    nome: p.nome,
+    preco_unit: p.preco_unit,
+    quantidade: p.quantidade,
+    vendedor_tipo: p.vendedor_tipo,
+    vendedor_id: p.vendedor_id,
+    vendedor_nome: p.vendedor_nome,
+    forma_pagamento: p.forma_pagamento,
+  }));
+
+  const totalServ = corpo.itens.reduce((s, i) => s + i.preco, 0);
+  const pctServ = (ag.comissao_por_barbeiro && ag.comissao_por_barbeiro[String(corpo.barbeiro_id)]) || 40;
+  const pctProd = (state.config && state.config.comissao_produto_percent) || 20;
+
+  const erro = h('p', { class: 'erro-form' });
+  const totalEl = h('div', { class: 't' });
+  const subEl = h('small', {});
+
+  const formasWrap = h('div', { class: 'formas-grid' });
+  const pintarFormas = () => {
+    formasWrap.replaceChildren(...FORMAS_PAG.map(([val, label]) =>
+      h('button', {
+        type: 'button',
+        class: 'forma-btn' + (formaSel === val ? ' sel' : ''),
+        onclick: () => { formaSel = val; pintarFormas(); },
+      }, label)
+    ));
+  };
+  pintarFormas();
+
+  const listaProdEl = h('div', {});
+  const atualizarTotais = () => {
+    const tProd = itensProd.reduce((s, p) => s + p.preco_unit * p.quantidade, 0);
+    const comS = Math.round((totalServ * pctServ) / 100);
+    const comP = Math.round((tProd * pctProd) / 100);
+    totalEl.textContent = brl(totalServ + tProd);
+    subEl.textContent = `Serviços ${brl(totalServ)} (com. ${brl(comS)})` + (tProd ? ` + Produtos ${brl(tProd)} (com. ${brl(comP)})` : '');
+  };
+
+  const pintarListaProd = () => {
+    if (!itensProd.length) {
+      listaProdEl.replaceChildren(h('p', { class: 'nota' }, 'Nenhum produto adicionado a este atendimento.'));
+    } else {
+      listaProdEl.replaceChildren(...itensProd.map((p, idx) => h('div', { class: 'prod-linha' },
+        h('div', { class: 'info' },
+          h('strong', {}, `${p.quantidade}× ${p.nome} — ${brl(p.preco_unit * p.quantidade)}`),
+          h('small', {}, `Vendedor: ${p.vendedor_nome} (${p.vendedor_tipo === 'recepcionista' ? 'Recep.' : 'Barbeiro'}) · ${p.forma_pagamento ? nomeForma(p.forma_pagamento) : 'Mesma forma'} · Com. ${brl(Math.round((p.preco_unit * p.quantidade * pctProd) / 100))}`)),
+        h('button', {
+          type: 'button', class: 'btn perigo mini',
+          onclick: () => { itensProd.splice(idx, 1); pintarListaProd(); atualizarTotais(); },
+        }, 'Remover')
+      )));
+    }
+    atualizarTotais();
+  };
+
+  // Campos para adicionar produto
+  const selProd = h('select', {}, state.produtos.map((p) => h('option', { value: p.id }, `${p.nome} (${brl(p.preco)})`)));
+  const qtdProd = h('input', { type: 'number', min: 1, max: 99, value: 1 });
+  const selVendedor = h('select', {},
+    h('optgroup', { label: 'Barbeiros (20%)' }, ag.barbeiros.map((b) =>
+      h('option', { value: `barbeiro:${b.id}`, selected: b.id === corpo.barbeiro_id }, b.nome)
+    )),
+    state.recepcionistas.length
+      ? h('optgroup', { label: 'Recepcionistas (20%)' }, state.recepcionistas.map((r) =>
+          h('option', { value: `recepcionista:${r.id}` }, `${r.nome} (Recepcionista)`)
+        ))
+      : null
+  );
+  const selFormaProd = h('select', {},
+    h('option', { value: '' }, 'Mesma do atendimento'),
+    FORMAS_PAG.map(([v, l]) => h('option', { value: v }, l))
+  );
+
+  const adicionarProduto = () => {
+    const pid = Number(selProd.value);
+    const prod = state.produtos.find((p) => p.id === pid);
+    if (!prod) return;
+    const qtd = Math.max(1, Math.min(99, Math.round(Number(qtdProd.value) || 1)));
+    const [vTipo, vIdStr] = selVendedor.value.split(':');
+    const vId = Number(vIdStr);
+    const vNome = vTipo === 'barbeiro'
+      ? (ag.barbeiros.find((b) => b.id === vId)?.nome || 'Barbeiro')
+      : (state.recepcionistas.find((r) => r.id === vId)?.nome || 'Recepcionista');
+    itensProd.push({
+      produto_id: prod.id,
+      nome: prod.nome,
+      preco_unit: prod.preco,
+      quantidade: qtd,
+      vendedor_tipo: vTipo,
+      vendedor_id: vId,
+      vendedor_nome: vNome,
+      forma_pagamento: selFormaProd.value || null,
+    });
+    qtdProd.value = 1;
+    selFormaProd.value = '';
+    pintarListaProd();
+  };
+
+  pintarListaProd();
+
+  const confirmar = h('button', { class: 'btn', type: 'submit' }, existente.status === 'concluido' ? 'Salvar conclusão' : 'Confirmar conclusão');
+  abrirModal(h('form', {
+    novalidate: true,
+    onsubmit: async (e) => {
+      e.preventDefault();
+      erro.textContent = '';
+      if (!formaSel) { erro.textContent = 'Selecione a forma de pagamento.'; return; }
+      confirmar.disabled = true;
+      try {
+        await api('PUT', `/api/agendamentos/${existente.id}`, {
+          ...corpo,
+          status: 'concluido',
+          forma_pagamento: formaSel,
+          produtos: itensProd.map((p) => ({
+            produto_id: p.produto_id,
+            quantidade: p.quantidade,
+            vendedor_tipo: p.vendedor_tipo,
+            vendedor_id: p.vendedor_id,
+            forma_pagamento: p.forma_pagamento || formaSel,
+          })),
+        });
+        fecharModal();
+        aviso('Atendimento concluído e registrado no caixa.');
+        render();
+      } catch (err) {
+        erro.textContent = err.message;
+        confirmar.disabled = false;
+      }
+    },
+  },
+    h('h2', { id: 'modal-titulo' }, 'Concluir atendimento'),
+    h('p', { class: 'modal-sub' }, `${corpo.cliente_nome} · ${dataCurta(corpo.data)} às ${corpo.horario} · Serviços: ${brl(totalServ)}`),
+    h('p', { style: 'font-size:13px;color:var(--suave);font-weight:600;margin:0 0 8px' }, 'Forma de pagamento dos serviços'),
+    formasWrap,
+    state.produtos.length
+      ? h('div', { class: 'prod-add-box' },
+          h('h3', { style: 'font-size:18px;color:var(--ouro-claro);margin-bottom:10px' }, 'Produtos adquiridos (opcional)'),
+          h('div', { class: 'linha-campos' },
+            h('label', { class: 'campo' }, 'Produto', selProd),
+            h('label', { class: 'campo' }, 'Quantidade', qtdProd)),
+          h('div', { class: 'linha-campos' },
+            h('label', { class: 'campo' }, 'Quem vendeu (20% comissão)', selVendedor),
+            h('label', { class: 'campo' }, 'Pagamento do produto', selFormaProd)),
+          h('button', { type: 'button', class: 'btn sec mini', onclick: adicionarProduto }, '+ Adicionar produto'))
+      : null,
+    listaProdEl,
+    erro,
+    h('div', { class: 'soma' },
+      h('div', {}, totalEl, subEl),
+      h('div', { class: 'btns' },
+        h('button', { class: 'btn sec', type: 'button', onclick: () => modalAgendamento(ag, existente) }, 'Voltar'),
+        confirmar))
+  ));
+}
+
+// ───────── caixa diário e extrato ─────────
+async function telaCaixa() {
+  const modo = state.caixaModo || 'dia';
+  const inputData = h('input', {
+    type: 'date', class: 'entrada', value: state.caixaData, 'aria-label': 'Data do caixa',
+    onchange: (e) => { if (e.target.value) { state.caixaData = e.target.value; state.caixaModo = 'dia'; render(); } },
+  });
+
+  const topo = h('div', { class: 'cabeca' },
+    h('div', {},
+      h('h1', {}, 'Caixa'),
+      h('p', { class: 'dia-extenso' }, modo === 'dia' ? extenso(state.caixaData) : 'Extrato de fechamentos e movimentações')),
+    h('div', { class: 'nav-dia' },
+      modo === 'dia' ? h('button', { class: 'btn sec', 'aria-label': 'Dia anterior', onclick: () => { state.caixaData = somaDias(state.caixaData, -1); render(); } }, '‹') : null,
+      modo === 'dia' ? inputData : null,
+      modo === 'dia' ? h('button', { class: 'btn sec', 'aria-label': 'Próximo dia', onclick: () => { state.caixaData = somaDias(state.caixaData, 1); render(); } }, '›') : null,
+      modo === 'dia' ? h('button', { class: 'btn sec', onclick: () => { state.caixaData = hoje(); render(); } }, 'Hoje') : null,
+      h('button', { class: modo === 'dia' ? 'btn' : 'btn sec', onclick: () => { state.caixaModo = 'dia'; render(); } }, 'Caixa do dia'),
+      h('button', { class: modo === 'extrato' ? 'btn' : 'btn sec', onclick: () => { state.caixaModo = 'extrato'; render(); } }, 'Extrato'))
+  );
+
+  if (modo === 'extrato') {
+    const ext = await api('GET', '/api/caixa/extrato');
+    const statusLabel = { fechado: ['Fechado', 'selo ok'], aberto: ['Aberto', 'selo aviso-cor'], nao_aberto: ['Sem fechamento', 'selo'] };
+    const tabela = ext.dias.length
+      ? h('div', { class: 'tabela-wrap' }, h('table', {},
+          h('thead', {}, h('tr', {}, ['Data', 'Status', 'Serviços', 'Produtos', 'Débito', 'Crédito', 'Pix', 'Dinheiro', 'Total do dia', 'Comissões', '']
+            .map((x, i) => h('th', { class: i >= 2 && i <= 9 ? 'num' : '' }, x)))),
+          h('tbody', {}, ext.dias.map((d) => {
+            const [stTxt, stCls] = statusLabel[d.status] || ['—', 'selo'];
+            const pf = d.por_forma || {};
+            return h('tr', { class: 'clicavel', onclick: () => { state.caixaData = d.data; state.caixaModo = 'dia'; render(); } },
+              h('td', {}, dataCurta(d.data)),
+              h('td', {}, h('span', { class: stCls }, stTxt)),
+              h('td', { class: 'num' }, brl(d.total_servicos)),
+              h('td', { class: 'num' }, brl(d.total_produtos)),
+              h('td', { class: 'num' }, brl(pf.debito?.total || 0)),
+              h('td', { class: 'num' }, brl(pf.credito?.total || 0)),
+              h('td', { class: 'num' }, brl(pf.pix?.total || 0)),
+              h('td', { class: 'num' }, brl(pf.dinheiro?.total || 0)),
+              h('td', { class: 'num ouro' }, brl(d.total_dia)),
+              h('td', { class: 'num' }, brl(d.total_comissoes)),
+              h('td', {}, h('button', { type: 'button', class: 'btn sec mini', onclick: (e) => { e.stopPropagation(); state.caixaData = d.data; state.caixaModo = 'dia'; render(); } }, 'Ver relatório'))
+            );
+          }))))
+      : h('div', { class: 'vazio' }, 'Nenhuma movimentação registrada no caixa ainda.');
+
+    app.replaceChildren(topo, tabela);
+    return;
+  }
+
+  const cx = await api('GET', `/api/caixa?data=${state.caixaData}`);
+  const caixa = cx.caixa;
+  const fechado = caixa?.status === 'fechado';
+  const aberto = caixa?.status === 'aberto';
+  const rel = fechado && caixa.relatorio ? caixa.relatorio : cx.resumo;
+
+  const seloStatus = fechado
+    ? h('span', { class: 'selo ok' }, 'Caixa fechado · Relatório salvo')
+    : aberto
+      ? h('span', { class: 'selo aviso-cor' }, 'Caixa aberto')
+      : h('span', { class: 'selo' }, 'Caixa ainda não aberto');
+
+  const barraInfo = h('div', {},
+    seloStatus,
+    caixa?.valor_abertura ? h('span', { class: 'nota', style: 'margin-left:10px' }, `Fundo de caixa: ${brl(caixa.valor_abertura)}`) : null,
+    fechado && caixa?.valor_contado != null ? h('span', { class: 'nota', style: 'margin-left:10px' }, `Valor contado: ${brl(caixa.valor_contado)}`) : null,
+    caixa?.observacao ? h('p', { class: 'nota', style: 'margin:6px 0 0' }, `Obs.: ${caixa.observacao}`) : null
+  );
+
+  const barraAcoes = h('div', { class: 'acoes' },
+    !caixa && h('button', { class: 'btn', onclick: () => modalAbrirCaixa(state.caixaData) }, 'Abrir caixa'),
+    aberto && h('button', { class: 'btn sec', onclick: () => modalVendaAvulsa(state.caixaData) }, '+ Venda de produto'),
+    aberto && h('button', { class: 'btn', onclick: () => modalFecharCaixa(state.caixaData, rel) }, 'Fechar caixa'),
+    fechado && h('button', { class: 'btn sec', onclick: async () => {
+      if (!confirm(`Reabrir o caixa de ${dataCurta(state.caixaData)} para ajustes?`)) return;
+      try { await api('POST', '/api/caixa/reabrir', { data: state.caixaData }); aviso('Caixa reaberto.'); render(); }
+      catch (e) { aviso(e.message, true); }
+    } }, 'Reabrir caixa')
+  );
+
+  const cardsTotais = h('div', { class: 'totais' },
+    h('div', { class: 'total destaque' }, h('span', {}, 'Total do dia'), h('strong', {}, brl(rel.total_dia))),
+    h('div', { class: 'total' }, h('span', {}, `Serviços (${rel.servicos_prestados.length})`), h('strong', {}, brl(rel.total_servicos))),
+    h('div', { class: 'total' }, h('span', {}, `Produtos (${rel.produtos_adquiridos.reduce((s, p) => s + p.quantidade, 0)})`), h('strong', {}, brl(rel.total_produtos))),
+    h('div', { class: 'total' }, h('span', {}, 'Comissões do dia'), h('strong', {}, brl(rel.total_comissoes)))
+  );
+
+  const cardsFormas = h('div', { class: 'cards-formas' }, FORMAS_PAG.map(([k, label]) => {
+    const f = (rel.por_forma && rel.por_forma[k]) || { servicos: 0, produtos: 0, total: 0 };
+    return h('div', { class: 'card-forma' },
+      h('span', { class: 'rotulo' }, label),
+      h('strong', {}, brl(f.total)),
+      h('small', {}, `Serv. ${brl(f.servicos)} · Prod. ${brl(f.produtos)}`)
+    );
+  }));
+
+  const seletorPagamento = (atual, onChange) => fechado
+    ? h('span', { class: 'selo' }, nomeForma(atual))
+    : h('select', { class: 'sel-inline', 'aria-label': 'Forma de pagamento', onchange: (e) => onChange(e.target.value) },
+        !atual ? h('option', { value: '', selected: true }, 'Selecionar...') : null,
+        FORMAS_PAG.map(([v, l]) => h('option', { value: v, selected: atual === v }, l))
+      );
+
+  const tabServicos = h('section', { class: 'bloco' },
+    h('h2', {}, 'Serviços prestados'),
+    rel.servicos_prestados.length
+      ? h('div', { class: 'tabela-wrap' }, h('table', {},
+          h('thead', {}, h('tr', {}, ['Hora', 'Cliente', 'Barbeiro', 'Serviços', 'Pagamento', 'Valor', 'Comissão'].map((x, i) => h('th', { class: i >= 5 ? 'num' : '' }, x)))),
+          h('tbody', {}, rel.servicos_prestados.map((s) => h('tr', {},
+            h('td', {}, s.horario),
+            h('td', {}, s.cliente_nome),
+            h('td', {}, s.barbeiro_nome),
+            h('td', {}, s.itens.map((i) => i.nome).join(', ')),
+            h('td', {}, seletorPagamento(s.forma_pagamento, async (nova) => {
+              if (!nova) return;
+              try { await api('PUT', `/api/agendamentos/${s.agendamento_id}/pagamento`, { forma_pagamento: nova }); aviso('Pagamento atualizado.'); render(); }
+              catch (e) { aviso(e.message, true); }
+            })),
+            h('td', { class: 'num' }, brl(s.total)),
+            h('td', { class: 'num ouro' }, `${brl(s.comissao)} (${s.comissao_percent}%)`)
+          )))))
+      : h('div', { class: 'vazio' }, 'Nenhum serviço concluído neste dia.')
+  );
+
+  const tabProdutos = h('section', { class: 'bloco' },
+    h('h2', {}, 'Produtos adquiridos'),
+    rel.produtos_adquiridos.length
+      ? h('div', { class: 'tabela-wrap' }, h('table', {},
+          h('thead', {}, h('tr', {}, ['Produto', 'Qtd', 'Cliente', 'Vendedor', 'Pagamento', 'Total', 'Comissão (20%)', !fechado ? '' : null].filter(Boolean).map((x, i) => h('th', { class: i === 1 || i === 5 || i === 6 ? 'num' : '' }, x)))),
+          h('tbody', {}, rel.produtos_adquiridos.map((p) => h('tr', {},
+            h('td', {}, p.nome),
+            h('td', { class: 'num' }, p.quantidade),
+            h('td', {}, p.cliente_nome || 'Venda avulsa'),
+            h('td', {}, `${p.vendedor_nome} (${p.vendedor_tipo === 'recepcionista' ? 'Recep.' : 'Barbeiro'})`),
+            h('td', {}, seletorPagamento(p.forma_pagamento, async (nova) => {
+              if (!nova) return;
+              try { await api('PUT', `/api/vendas-produtos/${p.id}`, { forma_pagamento: nova }); aviso('Pagamento atualizado.'); render(); }
+              catch (e) { aviso(e.message, true); }
+            })),
+            h('td', { class: 'num' }, brl(p.total)),
+            h('td', { class: 'num ouro' }, brl(p.comissao)),
+            !fechado
+              ? h('td', {}, !p.agendamento_id
+                  ? h('button', { class: 'btn perigo mini', onclick: async () => {
+                      if (!confirm(`Remover venda de ${p.nome}?`)) return;
+                      try { await api('DELETE', `/api/vendas-produtos/${p.id}`); aviso('Venda removida.'); render(); }
+                      catch (e) { aviso(e.message, true); }
+                    } }, 'Remover')
+                  : h('span', { class: 'nota' }, 'Atend.'))
+              : null
+          )))))
+      : h('div', { class: 'vazio' }, 'Nenhum produto vendido neste dia.')
+  );
+
+  const tabComissoesDia = h('section', { class: 'bloco' },
+    h('h2', {}, 'Comissões do dia'),
+    (rel.comissoes_barbeiros.length || rel.comissoes_recepcionistas.length)
+      ? h('div', { class: 'tabela-wrap' }, h('table', {},
+          h('thead', {}, h('tr', {}, ['Colaborador', 'Função', 'Serviços', 'Comissão serv.', 'Produtos', 'Comissão prod.', 'Total a pagar']
+            .map((x, i) => h('th', { class: i >= 2 ? 'num' : '' }, x)))),
+          h('tbody', {},
+            ...rel.comissoes_barbeiros.map((b) => h('tr', {},
+              h('td', {}, b.nome),
+              h('td', {}, `Barbeiro (${b.comissao_percent}%)`),
+              h('td', { class: 'num' }, `${b.qtd_servicos} · ${brl(b.faturado_servicos)}`),
+              h('td', { class: 'num' }, brl(b.comissao_servicos)),
+              h('td', { class: 'num' }, `${b.qtd_produtos} · ${brl(b.faturado_produtos)}`),
+              h('td', { class: 'num' }, brl(b.comissao_produtos)),
+              h('td', { class: 'num ouro' }, brl(b.comissao_total))
+            )),
+            ...rel.comissoes_recepcionistas.map((r) => h('tr', {},
+              h('td', {}, r.nome),
+              h('td', {}, 'Recepcionista (20%)'),
+              h('td', { class: 'num' }, '—'),
+              h('td', { class: 'num' }, '—'),
+              h('td', { class: 'num' }, `${r.qtd_produtos} · ${brl(r.faturado_produtos)}`),
+              h('td', { class: 'num' }, brl(r.comissao_produtos)),
+              h('td', { class: 'num ouro' }, brl(r.comissao_produtos))
+            ))
+          )))
+      : h('div', { class: 'vazio' }, 'Nenhuma comissão gerada neste dia.')
+  );
+
+  app.replaceChildren(
+    topo,
+    h('div', { class: 'caixa-barra' }, barraInfo, barraAcoes),
+    cardsTotais,
+    cardsFormas,
+    tabServicos,
+    tabProdutos,
+    tabComissoesDia
+  );
+}
+
+function modalAbrirCaixa(dataStr) {
+  const valor = h('input', { inputmode: 'decimal', placeholder: '0,00', value: '0,00' });
+  const obs = h('textarea', { maxlength: 300, placeholder: 'Observação de abertura (opcional)' });
+  const erro = h('p', { class: 'erro-form' });
+  abrirModal(h('form', {
+    onsubmit: async (e) => {
+      e.preventDefault();
+      erro.textContent = '';
+      const v = valor.value.trim() ? lerReais(valor.value) : 0;
+      if (!Number.isFinite(v) || v < 0) { erro.textContent = 'Valor de abertura inválido.'; return; }
+      try {
+        await api('POST', '/api/caixa/abrir', { data: dataStr, valor_abertura: v, observacao: obs.value });
+        fecharModal(); aviso(`Caixa de ${dataCurta(dataStr)} aberto.`); render();
+      } catch (err) { erro.textContent = err.message; }
+    },
+  },
+    h('h2', { id: 'modal-titulo' }, 'Abrir caixa'),
+    h('p', { class: 'modal-sub' }, `${dataCurta(dataStr)} · ${extenso(dataStr)}`),
+    h('label', { class: 'campo' }, 'Fundo de caixa / troco inicial (R$)', valor),
+    h('label', { class: 'campo' }, 'Observação (opcional)', obs),
+    erro,
+    h('div', { style: 'display:flex;gap:8px;justify-content:flex-end' },
+      h('button', { class: 'btn sec', type: 'button', onclick: fecharModal }, 'Cancelar'),
+      h('button', { class: 'btn', type: 'submit' }, 'Abrir caixa'))
+  ));
+}
+
+function modalFecharCaixa(dataStr, resumo) {
+  const contado = h('input', { inputmode: 'decimal', placeholder: 'Opcional — conferência física' });
+  const obs = h('textarea', { maxlength: 300, placeholder: 'Observação de fechamento (opcional)' });
+  const erro = h('p', { class: 'erro-form' });
+  const pf = resumo.por_forma || {};
+  abrirModal(h('form', {
+    onsubmit: async (e) => {
+      e.preventDefault();
+      erro.textContent = '';
+      const v = contado.value.trim() ? lerReais(contado.value) : null;
+      if (v !== null && (!Number.isFinite(v) || v < 0)) { erro.textContent = 'Valor contado inválido.'; return; }
+      try {
+        await api('POST', '/api/caixa/fechar', { data: dataStr, valor_contado: v, observacao: obs.value });
+        fecharModal(); aviso(`Caixa de ${dataCurta(dataStr)} fechado e relatório salvo no extrato.`); render();
+      } catch (err) { erro.textContent = err.message; }
+    },
+  },
+    h('h2', { id: 'modal-titulo' }, 'Fechar caixa'),
+    h('p', { class: 'modal-sub' }, `O relatório diário de ${dataCurta(dataStr)} será salvo permanentemente no extrato.`),
+    h('div', { class: 'prod-add-box' },
+      h('p', { style: 'margin:0 0 6px' }, h('strong', {}, `Total do dia: ${brl(resumo.total_dia)}`)),
+      h('p', { class: 'nota', style: 'margin:0' }, `Serviços: ${brl(resumo.total_servicos)} · Produtos: ${brl(resumo.total_produtos)} · Comissões: ${brl(resumo.total_comissoes)}`),
+      h('p', { class: 'nota', style: 'margin:6px 0 0' },
+        `Débito ${brl(pf.debito?.total || 0)} · Crédito ${brl(pf.credito?.total || 0)} · Pix ${brl(pf.pix?.total || 0)} · Dinheiro ${brl(pf.dinheiro?.total || 0)}`)),
+    h('label', { class: 'campo' }, 'Valor conferido em caixa (R$, opcional)', contado),
+    h('label', { class: 'campo' }, 'Observação (opcional)', obs),
+    erro,
+    h('div', { style: 'display:flex;gap:8px;justify-content:flex-end' },
+      h('button', { class: 'btn sec', type: 'button', onclick: fecharModal }, 'Cancelar'),
+      h('button', { class: 'btn', type: 'submit' }, 'Confirmar fechamento'))
+  ));
+}
+
+async function modalVendaAvulsa(dataStr) {
+  const [prods, barbs, receps] = await Promise.all([
+    api('GET', '/api/produtos'),
+    api('GET', '/api/barbeiros'),
+    api('GET', '/api/recepcionistas'),
+  ]);
+  state.produtos = prods;
+  state.barbeiros = barbs;
+  state.recepcionistas = receps;
+  if (!prods.length) { aviso('Cadastre produtos primeiro na aba Serviços e combos.', true); return; }
+  if (!barbs.length && !receps.length) { aviso('Cadastre ao menos um barbeiro ou recepcionista na aba Equipe.', true); return; }
+
+  const selProd = h('select', {}, prods.map((p) => h('option', { value: p.id }, `${p.nome} (${brl(p.preco)})`)));
+  const qtd = h('input', { type: 'number', min: 1, max: 99, value: 1, required: true });
+  const selVendedor = h('select', {},
+    barbs.length ? h('optgroup', { label: 'Barbeiros (20%)' }, barbs.map((b) => h('option', { value: `barbeiro:${b.id}` }, b.nome))) : null,
+    receps.length ? h('optgroup', { label: 'Recepcionistas (20%)' }, receps.map((r) => h('option', { value: `recepcionista:${r.id}` }, `${r.nome} (Recepcionista)`))) : null
+  );
+  const cliente = h('input', { maxlength: 100, placeholder: 'Nome do cliente (opcional)' });
+  let formaSel = '';
+  const formasWrap = h('div', { class: 'formas-grid' });
+  const pintarFormas = () => {
+    formasWrap.replaceChildren(...FORMAS_PAG.map(([v, l]) =>
+      h('button', { type: 'button', class: 'forma-btn' + (formaSel === v ? ' sel' : ''), onclick: () => { formaSel = v; pintarFormas(); } }, l)
+    ));
+  };
+  pintarFormas();
+  const erro = h('p', { class: 'erro-form' });
+
+  abrirModal(h('form', {
+    novalidate: true,
+    onsubmit: async (e) => {
+      e.preventDefault();
+      erro.textContent = '';
+      if (!formaSel) { erro.textContent = 'Selecione a forma de pagamento.'; return; }
+      const [vTipo, vId] = selVendedor.value.split(':');
+      try {
+        await api('POST', '/api/vendas-produtos', {
+          data: dataStr,
+          produto_id: Number(selProd.value),
+          quantidade: Math.max(1, Math.round(Number(qtd.value) || 1)),
+          vendedor_tipo: vTipo,
+          vendedor_id: Number(vId),
+          forma_pagamento: formaSel,
+          cliente_nome: cliente.value,
+        });
+        fecharModal(); aviso('Venda registrada no caixa.'); render();
+      } catch (err) { erro.textContent = err.message; }
+    },
+  },
+    h('h2', { id: 'modal-titulo' }, 'Lançar venda de produto'),
+    h('p', { class: 'modal-sub' }, `Caixa de ${dataCurta(dataStr)} · Comissão de 20% para o vendedor.`),
+    h('div', { class: 'linha-campos' },
+      h('label', { class: 'campo' }, 'Produto', selProd),
+      h('label', { class: 'campo' }, 'Quantidade', qtd)),
+    h('div', { class: 'linha-campos' },
+      h('label', { class: 'campo' }, 'Vendedor', selVendedor),
+      h('label', { class: 'campo' }, 'Cliente (opcional)', cliente)),
+    h('p', { style: 'font-size:13px;color:var(--suave);font-weight:600;margin:0 0 8px' }, 'Forma de pagamento'),
+    formasWrap,
+    erro,
+    h('div', { style: 'display:flex;gap:8px;justify-content:flex-end' },
+      h('button', { class: 'btn sec', type: 'button', onclick: fecharModal }, 'Cancelar'),
+      h('button', { class: 'btn', type: 'submit' }, 'Registrar venda'))
+  ));
 }
 
 function editorHorarios(iniciais) {
@@ -497,9 +1058,14 @@ function modalConfigAgenda(cfg) {
   ));
 }
 
-// ───────── serviços e combos ─────────
+// ───────── serviços, combos e produtos ─────────
 async function telaServicos() {
-  state.servicos = await api('GET', '/api/servicos');
+  const [servicos, produtos] = await Promise.all([
+    api('GET', '/api/servicos'),
+    api('GET', '/api/produtos'),
+  ]);
+  state.servicos = servicos;
+  state.produtos = produtos;
   const por = (c) => state.servicos.filter((s) => s.categoria === c);
 
   const acoes = (s) => h('span', { class: 'acoes-mini' },
@@ -509,15 +1075,33 @@ async function telaServicos() {
       try { await api('DELETE', `/api/servicos/${s.id}`); aviso('Serviço removido.'); render(); } catch (e) { aviso(e.message, true); }
     } }, 'Remover'));
 
+  const acoesProd = (p) => h('span', { class: 'acoes-mini' },
+    h('button', { class: 'btn sec mini', onclick: () => modalProduto(p) }, 'Editar'),
+    h('button', { class: 'btn perigo mini', 'aria-label': `Remover ${p.nome}`, onclick: async () => {
+      if (!confirm(`Remover "${p.nome}" da tabela de produtos? Vendas já registradas continuam salvas.`)) return;
+      try { await api('DELETE', `/api/produtos/${p.id}`); aviso('Produto removido.'); render(); } catch (e) { aviso(e.message, true); }
+    } }, 'Remover'));
+
+  const precoServicoEl = (s) => {
+    if (s.preco_qui_sab != null && s.preco_qui_sab !== s.preco) {
+      return h('span', { class: 'preco preco-duplo' },
+        h('span', {}, h('small', {}, 'Ter–Qua'), brl(s.preco)),
+        h('span', { class: 'sub-preco' }, `Qui–Sáb ${brl(s.preco_qui_sab)}`));
+    }
+    return h('span', { class: 'preco' }, s.a_partir ? h('small', {}, 'a partir de') : null, brl(s.preco));
+  };
+
   app.replaceChildren(
     h('div', { class: 'cabeca' },
-      h('div', {}, h('h1', {}, 'Serviços e combos'), h('p', { class: 'sub' }, 'Tabela de preços da Barbearia Premium. Todos os valores em reais.')),
-      h('button', { class: 'btn', onclick: () => modalServico(null) }, 'Novo serviço')),
+      h('div', {}, h('h1', {}, 'Serviços e combos'), h('p', { class: 'sub' }, 'Tabela de preços da Barbearia Premium. Produtos são adicionados apenas na conclusão do atendimento ou no caixa.')),
+      h('div', { style: 'display:flex;gap:8px;flex-wrap:wrap' },
+        h('button', { class: 'btn sec', onclick: () => modalProduto(null) }, 'Novo produto'),
+        h('button', { class: 'btn', onclick: () => modalServico(null) }, 'Novo serviço'))),
     h('section', { class: 'bloco' },
       h('h2', {}, 'Procedimentos'),
       h('div', { class: 'lista-preco' }, por('procedimento').map((s) => h('div', { class: 'item-preco' },
         h('span', { class: 'nome' }, s.nome), h('span', { class: 'pontilhado' }),
-        h('span', { class: 'preco' }, s.a_partir ? h('small', {}, 'a partir de') : null, brl(s.preco)), acoes(s))))),
+        precoServicoEl(s), acoes(s))))),
     h('section', { class: 'bloco' },
       h('h2', {}, 'Combos premium'),
       h('div', { class: 'combos' }, por('combo').map((s) => h('article', { class: 'combo' },
@@ -529,13 +1113,29 @@ async function telaServicos() {
       h('div', { class: 'combos' }, por('assinatura').map((s) => h('article', { class: 'combo' },
         h('h3', {}, s.nome),
         h('ul', {}, s.itens.map((i) => h('li', {}, i))),
-        h('div', { class: 'rodape' }, h('span', { class: 'preco' }, brl(s.preco)), acoes(s)))))) : null
+        h('div', { class: 'rodape' }, h('span', { class: 'preco' }, brl(s.preco)), acoes(s)))))) : null,
+    h('section', { class: 'bloco' },
+      h('div', { style: 'display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:14px;padding-bottom:10px;border-bottom:1px solid var(--linha)' },
+        h('div', {},
+          h('h2', { style: 'margin:0;padding:0;border:0' }, 'Produtos'),
+          h('p', { class: 'nota', style: 'margin:2px 0 0' }, 'Comissão de 20% para barbeiro ou recepcionista na venda.')),
+        h('button', { class: 'btn sec mini', onclick: () => modalProduto(null) }, '+ Novo produto')),
+      state.produtos.length
+        ? h('div', { class: 'lista-preco' }, state.produtos.map((p) => h('div', { class: 'item-preco' },
+            h('span', { class: 'nome' }, p.nome), h('span', { class: 'pontilhado' }),
+            h('span', { class: 'preco' }, brl(p.preco)), acoesProd(p))))
+        : h('div', { class: 'vazio' }, 'Nenhum produto cadastrado.'))
   );
 }
 
 function modalServico(s) {
   const nome = h('input', { required: true, maxlength: 80, value: s ? s.nome : '' });
   const preco = h('input', { required: true, inputmode: 'decimal', value: s ? reais(s.preco) : '' });
+  const precoQuiSab = h('input', {
+    inputmode: 'decimal',
+    placeholder: 'Opcional (se diferente)',
+    value: s && s.preco_qui_sab != null ? reais(s.preco_qui_sab) : '',
+  });
   const cat = h('select', { disabled: !!s }, [['procedimento', 'Procedimento'], ['combo', 'Combo'], ['assinatura', 'Assinatura']]
     .map(([v, t]) => h('option', { value: v, selected: s && s.categoria === v }, t)));
   const ap = h('input', { type: 'checkbox', checked: !!(s && s.a_partir) });
@@ -544,9 +1144,18 @@ function modalServico(s) {
   abrirModal(h('form', {
     onsubmit: async (e) => {
       e.preventDefault();
+      erro.textContent = '';
       const c = lerReais(preco.value);
       if (!Number.isFinite(c)) { erro.textContent = 'Informe um preço válido.'; return; }
-      const corpo = { nome: nome.value, preco: c, categoria: cat.value, a_partir: ap.checked, itens: itens.value.split('\n') };
+      let cQuiSab = null;
+      if (precoQuiSab.value.trim()) {
+        cQuiSab = lerReais(precoQuiSab.value);
+        if (!Number.isFinite(cQuiSab) || cQuiSab < 0) { erro.textContent = 'Preço de quinta a sábado inválido.'; return; }
+      }
+      const corpo = {
+        nome: nome.value, preco: c, preco_qui_sab: cQuiSab,
+        categoria: cat.value, a_partir: ap.checked, itens: itens.value.split('\n'),
+      };
       try {
         if (s) await api('PUT', `/api/servicos/${s.id}`, corpo); else await api('POST', '/api/servicos', corpo);
         fecharModal(); aviso('Serviço salvo.'); render();
@@ -554,11 +1163,12 @@ function modalServico(s) {
     },
   },
     h('h2', { id: 'modal-titulo' }, s ? 'Editar serviço' : 'Novo serviço'),
-    h('p', { class: 'modal-sub' }, ' '),
+    h('p', { class: 'modal-sub' }, 'Para serviços com valor diferenciado no fim de semana, informe o preço de Quinta a Sábado.'),
     h('label', { class: 'campo' }, 'Nome', nome),
     h('div', { class: 'linha-campos' },
-      h('label', { class: 'campo' }, 'Preço (R$)', preco),
-      h('label', { class: 'campo' }, 'Tipo', cat)),
+      h('label', { class: 'campo' }, 'Preço padrão / Ter–Qua (R$)', preco),
+      h('label', { class: 'campo' }, 'Preço Qui–Sáb (R$, opcional)', precoQuiSab)),
+    h('label', { class: 'campo' }, 'Tipo', cat),
     h('label', { class: 'opcao' }, ap, h('span', { class: 'n' }, 'Preço "a partir de"', h('small', {}, 'O valor pode ser ajustado na hora do atendimento.'))),
     h('label', { class: 'campo' }, 'O que inclui (um item por linha, para combos e assinatura)', itens),
     erro,
@@ -568,18 +1178,107 @@ function modalServico(s) {
   ));
 }
 
-// ───────── barbeiros ─────────
+function modalProduto(p) {
+  const nome = h('input', { required: true, maxlength: 80, value: p ? p.nome : '' });
+  const preco = h('input', { required: true, inputmode: 'decimal', value: p ? reais(p.preco) : '' });
+  const erro = h('p', { class: 'erro-form' });
+  abrirModal(h('form', {
+    onsubmit: async (e) => {
+      e.preventDefault();
+      erro.textContent = '';
+      const c = lerReais(preco.value);
+      if (!Number.isFinite(c) || c < 0) { erro.textContent = 'Informe um preço válido.'; return; }
+      try {
+        if (p) await api('PUT', `/api/produtos/${p.id}`, { nome: nome.value, preco: c });
+        else await api('POST', '/api/produtos', { nome: nome.value, preco: c });
+        fecharModal(); aviso('Produto salvo.'); render();
+      } catch (err) { erro.textContent = err.message; }
+    },
+  },
+    h('h2', { id: 'modal-titulo' }, p ? 'Editar produto' : 'Novo produto'),
+    h('p', { class: 'modal-sub' }, 'Cada venda gera 20% de comissão para o barbeiro ou recepcionista que realizou a venda.'),
+    h('label', { class: 'campo' }, 'Nome do produto', nome),
+    h('label', { class: 'campo' }, 'Preço (R$)', preco),
+    erro,
+    h('div', { style: 'display:flex;gap:8px;justify-content:flex-end' },
+      h('button', { class: 'btn sec', type: 'button', onclick: fecharModal }, 'Cancelar'),
+      h('button', { class: 'btn', type: 'submit' }, 'Salvar'))
+  ));
+}
+
+// ───────── equipe (barbeiros e recepcionistas) ─────────
 async function telaBarbeiros() {
-  state.barbeiros = await api('GET', '/api/barbeiros');
+  const [barbs, receps] = await Promise.all([
+    api('GET', '/api/barbeiros'),
+    api('GET', '/api/recepcionistas'),
+  ]);
+  state.barbeiros = barbs;
+  state.recepcionistas = receps;
+
   app.replaceChildren(
     h('div', { class: 'cabeca' },
-      h('div', {}, h('h1', {}, 'Barbeiros'),
-        h('p', { class: 'sub' }, 'Cada barbeiro tem a própria agenda. Conectando o e-mail Google dele, os atendimentos aparecem também no Google Agenda.')),
-      h('button', { class: 'btn', onclick: () => modalBarbeiro(null) }, 'Novo barbeiro')),
-    state.barbeiros.length
-      ? h('div', { class: 'barbeiros' }, state.barbeiros.map(cartaoBarbeiro))
-      : h('div', { class: 'vazio' }, 'Nenhum barbeiro cadastrado. Cadastre o primeiro para abrir a agenda.')
+      h('div', {}, h('h1', {}, 'Equipe'),
+        h('p', { class: 'sub' }, 'Cadastre barbeiros (com agenda própria e comissão escalonada) e recepcionistas (20% sobre venda de produtos).')),
+      h('div', { style: 'display:flex;gap:8px;flex-wrap:wrap' },
+        h('button', { class: 'btn sec', onclick: () => modalRecepcionista(null) }, 'Novo recepcionista'),
+        h('button', { class: 'btn', onclick: () => modalBarbeiro(null) }, 'Novo barbeiro'))),
+    h('section', { class: 'bloco' },
+      h('h2', {}, 'Barbeiros'),
+      state.barbeiros.length
+        ? h('div', { class: 'barbeiros' }, state.barbeiros.map(cartaoBarbeiro))
+        : h('div', { class: 'vazio' }, 'Nenhum barbeiro cadastrado. Cadastre o primeiro para abrir a agenda.')),
+    h('section', { class: 'bloco' },
+      h('h2', {}, 'Recepcionistas'),
+      state.recepcionistas.length
+        ? h('div', { class: 'barbeiros' }, state.recepcionistas.map(cartaoRecepcionista))
+        : h('div', { class: 'vazio' }, 'Nenhum recepcionista cadastrado ainda. ',
+            h('button', { class: 'btn sec mini', onclick: () => modalRecepcionista(null) }, 'Cadastrar recepcionista')))
   );
+}
+
+function cartaoRecepcionista(r) {
+  return h('article', { class: 'barbeiro' },
+    h('div', { style: 'display:flex;justify-content:space-between;align-items:center;gap:8px' },
+      h('h3', {}, r.nome),
+      h('span', { class: 'selo ok' }, '20% produtos')),
+    h('p', {}, r.telefone || 'Telefone não informado'),
+    h('div', { class: 'acoes' },
+      h('button', { class: 'btn sec mini', onclick: () => modalRecepcionista(r) }, 'Editar'),
+      h('button', { class: 'btn perigo mini', onclick: async () => {
+        if (!confirm(`Remover ${r.nome}? As vendas e comissões já registradas continuam salvas.`)) return;
+        try { await api('DELETE', `/api/recepcionistas/${r.id}`); aviso('Recepcionista removido.'); render(); }
+        catch (e) { aviso(e.message, true); }
+      } }, 'Remover'))
+  );
+}
+
+function modalRecepcionista(r) {
+  const nome = h('input', { required: true, maxlength: 80, value: r ? r.nome : '' });
+  const tel = h('input', {
+    type: 'tel', maxlength: 30, value: r ? r.telefone || '' : '',
+    oninput: (e) => { e.target.value = mascaraTelefone(e.target.value); },
+  });
+  const erro = h('p', { class: 'erro-form' });
+  abrirModal(h('form', {
+    onsubmit: async (e) => {
+      e.preventDefault();
+      erro.textContent = '';
+      try {
+        if (r) await api('PUT', `/api/recepcionistas/${r.id}`, { nome: nome.value, telefone: tel.value });
+        else await api('POST', '/api/recepcionistas', { nome: nome.value, telefone: tel.value });
+        fecharModal(); aviso('Recepcionista salvo.'); render();
+      } catch (err) { erro.textContent = err.message; }
+    },
+  },
+    h('h2', { id: 'modal-titulo' }, r ? 'Editar recepcionista' : 'Novo recepcionista'),
+    h('p', { class: 'modal-sub' }, 'Recebe 20% de comissão sobre cada produto vendido.'),
+    h('label', { class: 'campo' }, 'Nome', nome),
+    h('label', { class: 'campo' }, 'Telefone (opcional)', tel),
+    erro,
+    h('div', { style: 'display:flex;gap:8px;justify-content:flex-end' },
+      h('button', { class: 'btn sec', type: 'button', onclick: fecharModal }, 'Cancelar'),
+      h('button', { class: 'btn', type: 'submit' }, 'Salvar'))
+  ));
 }
 
 function cartaoBarbeiro(b) {
@@ -656,30 +1355,70 @@ async function telaClientes() {
     if (n !== telaClientes.pedido) return;
     lista.replaceChildren(rows.length
       ? h('div', { class: 'tabela-wrap' }, h('table', {},
-          h('thead', {}, h('tr', {}, ['Cliente', 'Celular', 'Cadastro online', 'Atendimentos', 'Próximos', 'Último atendimento', 'Total gasto']
+          h('thead', {}, h('tr', {}, ['Cliente', 'Celular', 'Nascimento', 'Atendimentos', 'Próximos', 'Último atendimento', 'Total gasto']
             .map((x, i) => h('th', { class: i >= 3 && i !== 5 ? 'num' : '' }, x)))),
           h('tbody', {}, rows.map((c) => h('tr', { class: 'clicavel', tabindex: 0, onclick: () => modalCliente(c.id), onkeydown: (e) => { if (e.key === 'Enter') modalCliente(c.id); } },
-            h('td', {}, c.nome), h('td', {}, c.telefone),
-            h('td', {}, c.tem_conta ? h('span', { class: 'selo ok' }, 'Sim') : h('span', { class: 'selo' }, 'Não')),
-            h('td', { class: 'num' }, c.concluidos), h('td', { class: 'num' }, c.proximos),
-            h('td', {}, c.ultimo ? dataCurta(c.ultimo) : '—'), h('td', { class: 'num ouro' }, brl(c.total_gasto)))))))
-      : h('div', { class: 'vazio' }, state.buscaCliente ? 'Nenhum cliente encontrado.' : 'Nenhum cliente ainda. Eles aparecem aqui quando se cadastram pelo link ou quando você agenda informando o celular.'));
+            h('td', {}, c.nome),
+            h('td', {}, c.telefone),
+            h('td', {}, c.data_nascimento ? dataCurta(c.data_nascimento) : '—'),
+            h('td', { class: 'num' }, c.concluidos),
+            h('td', { class: 'num' }, c.proximos),
+            h('td', {}, c.ultimo ? dataCurta(c.ultimo) : '—'),
+            h('td', { class: 'num ouro' }, brl(c.total_gasto)))))))
+      : h('div', { class: 'vazio' }, state.buscaCliente ? 'Nenhum cliente encontrado.' : 'Nenhum cliente ainda. Cadastre pelo botão acima ou envie o link /agendar.'));
   }
 
   app.replaceChildren(
     h('div', { class: 'cabeca' },
       h('div', {}, h('h1', {}, 'Clientes'),
-        h('p', { class: 'sub' }, 'Ficha de cada cliente com os atendimentos que já teve. Envie o link abaixo para seus clientes agendarem sozinhos.')),
-      h('div', { class: 'link-agendar' },
-        h('code', {}, link),
-        h('button', { class: 'btn sec mini', onclick: async () => {
-          try { await navigator.clipboard.writeText(link); aviso('Link copiado.'); } catch { prompt('Copie o link:', link); }
-        } }, 'Copiar link'),
-        h('a', { class: 'btn sec mini', href: '/agendar', target: '_blank', rel: 'noopener', style: 'text-decoration:none' }, 'Abrir'))),
+        h('p', { class: 'sub' }, 'Ficha de cada cliente com histórico de atendimentos. Envie o link ao lado para agendamentos online.')),
+      h('div', { style: 'display:flex;gap:10px;align-items:center;flex-wrap:wrap' },
+        h('button', { class: 'btn', onclick: () => modalNovoCliente() }, 'Novo cliente'),
+        h('div', { class: 'link-agendar' },
+          h('code', {}, link),
+          h('button', { class: 'btn sec mini', onclick: async () => {
+            try { await navigator.clipboard.writeText(link); aviso('Link copiado.'); } catch { prompt('Copie o link:', link); }
+          } }, 'Copiar link'),
+          h('a', { class: 'btn sec mini', href: '/agendar', target: '_blank', rel: 'noopener', style: 'text-decoration:none' }, 'Abrir')))),
     h('div', { style: 'margin-bottom:16px;max-width:420px' }, busca),
     lista
   );
   await carregar();
+}
+
+function modalNovoCliente() {
+  const nome = h('input', { required: true, maxlength: 100, placeholder: 'Nome completo' });
+  const tel = h('input', {
+    type: 'tel', inputmode: 'tel', required: true, maxlength: 16, placeholder: '(11) 91234-5678',
+    oninput: (e) => { e.target.value = mascaraTelefone(e.target.value); },
+  });
+  const nasc = h('input', { type: 'date', required: true, max: hoje() });
+  const erro = h('p', { class: 'erro-form' });
+  abrirModal(h('form', {
+    novalidate: true,
+    onsubmit: async (e) => {
+      e.preventDefault();
+      erro.textContent = '';
+      if (!nome.value.trim()) { erro.textContent = 'Informe o nome do cliente.'; return nome.focus(); }
+      if (tel.value.replace(/\D/g, '').length < 10) { erro.textContent = 'Informe um telefone válido com DDD.'; return tel.focus(); }
+      if (!nasc.value) { erro.textContent = 'Informe a data de nascimento.'; return nasc.focus(); }
+      try {
+        await api('POST', '/api/clientes', { nome: nome.value, telefone: tel.value, data_nascimento: nasc.value });
+        fecharModal(); aviso('Cliente cadastrado.'); render();
+      } catch (err) { erro.textContent = err.message; }
+    },
+  },
+    h('h2', { id: 'modal-titulo' }, 'Novo cliente'),
+    h('p', { class: 'modal-sub' }, 'Informe nome, telefone e data de nascimento.'),
+    h('label', { class: 'campo' }, 'Nome', nome),
+    h('div', { class: 'linha-campos' },
+      h('label', { class: 'campo' }, 'Telefone (com DDD)', tel),
+      h('label', { class: 'campo' }, 'Data de nascimento', nasc)),
+    erro,
+    h('div', { style: 'display:flex;gap:8px;justify-content:flex-end' },
+      h('button', { class: 'btn sec', type: 'button', onclick: fecharModal }, 'Cancelar'),
+      h('button', { class: 'btn', type: 'submit' }, 'Cadastrar'))
+  ));
 }
 
 async function modalCliente(id) {
@@ -693,25 +1432,27 @@ async function modalCliente(id) {
   const situacao = { agendado: 'Agendado', concluido: 'Concluído', cancelado: 'Cancelado' };
 
   const nome = h('input', { required: true, maxlength: 100, value: c.nome });
-  const tel = h('input', { type: 'tel', maxlength: 20, value: c.telefone });
-  const senha = h('input', { type: 'text', maxlength: 100, autocomplete: 'off', placeholder: 'Deixe vazio para não mudar' });
+  const tel = h('input', {
+    type: 'tel', maxlength: 20, value: c.telefone,
+    oninput: (e) => { e.target.value = mascaraTelefone(e.target.value); },
+  });
+  const nasc = h('input', { type: 'date', value: c.data_nascimento || '', max: hoje() });
   const erro = h('p', { class: 'erro-form' });
 
   abrirModal(h('form', {
     onsubmit: async (e) => {
       e.preventDefault();
       erro.textContent = '';
-      if (senha.value && senha.value.length < 6) { erro.textContent = 'A nova senha precisa ter pelo menos 6 caracteres.'; return; }
       try {
-        await api('PUT', `/api/clientes/${c.id}`, { nome: nome.value, telefone: tel.value, nova_senha: senha.value || undefined });
+        await api('PUT', `/api/clientes/${c.id}`, { nome: nome.value, telefone: tel.value, data_nascimento: nasc.value || null });
         fecharModal();
-        aviso(senha.value ? 'Cliente salvo. Passe a nova senha para ele.' : 'Cliente salvo.');
+        aviso('Cliente salvo.');
         render();
       } catch (err) { erro.textContent = err.message; }
     },
   },
     h('h2', { id: 'modal-titulo' }, c.nome),
-    h('p', { class: 'modal-sub' }, `${c.telefone} · ${c.tem_conta ? 'tem cadastro online' : 'sem cadastro online'} · cliente desde ${dataCurta(c.criado_em.slice(0, 10))}`),
+    h('p', { class: 'modal-sub' }, `${c.telefone}` + (c.data_nascimento ? ` · Nasc.: ${dataCurta(c.data_nascimento)}` : '') + ` · cliente desde ${dataCurta(c.criado_em.slice(0, 10))}`),
     h('div', { class: 'mini-totais' },
       h('span', {}, h('strong', {}, concluidos.length), 'atendimentos'),
       h('span', {}, h('strong', {}, proximos.length), 'agendados'),
@@ -723,13 +1464,13 @@ async function modalCliente(id) {
           h('tbody', {}, ord.map((a) => h('tr', { class: a.status === 'cancelado' ? 'riscado' : '' },
             h('td', {}, dataCurta(a.data)), h('td', {}, a.horario), h('td', {}, a.barbeiro_nome),
             h('td', {}, a.itens.map((i) => i.nome).join(', ')), h('td', { class: 'num' }, brl(a.total)),
-            h('td', {}, (situacao[a.status] || a.status) + (a.origem === 'cliente' ? ' · online' : '')))))))
+            h('td', {}, (situacao[a.status] || a.status) + (a.forma_pagamento ? ` · ${nomeForma(a.forma_pagamento)}` : '')))))))
       : h('p', { class: 'nota', style: 'margin-bottom:20px' }, 'Nenhum atendimento ainda.'),
     h('h3', { style: 'margin-bottom:8px' }, 'Dados'),
+    h('label', { class: 'campo' }, 'Nome', nome),
     h('div', { class: 'linha-campos' },
-      h('label', { class: 'campo' }, 'Nome', nome),
-      h('label', { class: 'campo' }, 'Celular', tel)),
-    h('label', { class: 'campo' }, 'Nova senha da área do cliente (se ele esqueceu)', senha),
+      h('label', { class: 'campo' }, 'Celular', tel),
+      h('label', { class: 'campo' }, 'Data de nascimento', nasc)),
     erro,
     h('div', { style: 'display:flex;gap:8px;justify-content:flex-end' },
       h('button', { class: 'btn sec', type: 'button', onclick: fecharModal }, 'Fechar'),
@@ -751,44 +1492,94 @@ async function telaComissoes() {
     h('input', { type: 'date', class: 'entrada', value: state.ate, 'aria-label': 'Data final', onchange: (e) => { if (e.target.value) { state.ate = e.target.value; render(); } } }),
     h('button', { class: 'btn sec', onclick: () => { state.de = inicioDoMes(hoje()); state.ate = hoje(); render(); } }, 'Este mês'));
 
-  const tabela = h('div', { class: 'tabela-wrap' }, h('table', {},
-    h('thead', {}, h('tr', {}, ['Barbeiro', 'Atendimentos concluídos', 'Faturado', `Comissão (${rel.comissao_percent}%)`, 'Agendados', 'Comissão prevista']
-      .map((x, i) => h('th', { class: i ? 'num' : '' }, x)))),
-    h('tbody', {}, rel.barbeiros.length ? rel.barbeiros.map((r) => h('tr', {},
-      h('td', {}, r.nome), h('td', { class: 'num' }, r.concluidos), h('td', { class: 'num' }, brl(r.faturado)),
-      h('td', { class: 'num ouro' }, brl(r.comissao)), h('td', { class: 'num' }, r.agendados), h('td', { class: 'num' }, brl(r.comissao_prevista))))
-      : h('tr', {}, h('td', { colspan: 6 }, 'Nenhum atendimento neste período.')))));
+  const faixasBar = h('div', { class: 'faixas-bar' },
+    h('span', { class: 'faixa-pill' }, 'Até R$ 3.299', h('strong', {}, '40%')),
+    h('span', { class: 'faixa-pill' }, 'R$ 3.300 a R$ 4.299', h('strong', {}, '42%')),
+    h('span', { class: 'faixa-pill' }, 'A partir de R$ 4.300', h('strong', {}, '45%')),
+    h('span', { class: 'faixa-pill' }, 'Produtos (barbeiro / recepcionista)', h('strong', {}, `${rel.comissao_produto_percent}%`))
+  );
 
-  const lista = h('div', { class: 'tabela-wrap' }, h('table', {},
-    h('thead', {}, h('tr', {}, ['Data', 'Hora', 'Cliente', 'Barbeiro', 'Serviços', 'Total', 'Comissão', 'Situação'].map((x, i) => h('th', { class: i === 5 || i === 6 ? 'num' : '' }, x)))),
+  const tabelaBarbeiros = h('section', { class: 'bloco' },
+    h('h2', {}, 'Barbeiros'),
+    h('p', { class: 'nota', style: 'margin:0 0 12px' },
+      `Faixa de comissão definida pelo faturamento de serviços em ${mesExtenso(rel.mes_anterior)}. O faturamento em ${mesExtenso(rel.mes_referencia)} define a faixa do próximo mês.`),
+    h('div', { class: 'tabela-wrap' }, h('table', {},
+      h('thead', {}, h('tr', {}, ['Barbeiro', 'Faixa atual', 'Serviços', 'Comissão serv.', 'Produtos', 'Comissão prod. (20%)', 'Total a pagar', 'Próx. mês']
+        .map((x, i) => h('th', { class: i >= 2 ? 'num' : '' }, x)))),
+      h('tbody', {}, rel.barbeiros.length ? rel.barbeiros.map((r) => h('tr', {},
+        h('td', {}, r.nome),
+        h('td', {}, h('span', { class: 'selo ok' }, `${r.comissao_percent}%`), h('span', { class: 'nota', style: 'display:block;margin:2px 0 0;font-size:11px' }, `Ant.: ${brl(r.faturamento_mes_anterior)}`)),
+        h('td', { class: 'num' }, `${r.concluidos} · ${brl(r.faturado_servicos)}`),
+        h('td', { class: 'num' }, brl(r.comissao_servicos)),
+        h('td', { class: 'num' }, `${r.qtd_produtos} · ${brl(r.faturado_produtos)}`),
+        h('td', { class: 'num' }, brl(r.comissao_produtos)),
+        h('td', { class: 'num ouro' }, brl(r.comissao)),
+        h('td', { class: 'num' }, h('span', { class: 'selo' }, `${r.proxima_faixa_percent}%`), h('span', { class: 'nota', style: 'display:block;margin:2px 0 0;font-size:11px' }, `Mês: ${brl(r.faturamento_mes_atual)}`))
+      ))
+      : h('tr', {}, h('td', { colspan: 8 }, 'Nenhum atendimento neste período.')))))
+  );
+
+  const tabelaRecep = h('section', { class: 'bloco' },
+    h('h2', {}, 'Recepcionistas'),
+    rel.recepcionistas.length
+      ? h('div', { class: 'tabela-wrap' }, h('table', {},
+          h('thead', {}, h('tr', {}, ['Recepcionista', 'Produtos vendidos', 'Faturado produtos', `Comissão (${rel.comissao_produto_percent}%)`]
+            .map((x, i) => h('th', { class: i ? 'num' : '' }, x)))),
+          h('tbody', {}, rel.recepcionistas.map((r) => h('tr', {},
+            h('td', {}, r.nome),
+            h('td', { class: 'num' }, r.qtd_produtos),
+            h('td', { class: 'num' }, brl(r.faturado_produtos)),
+            h('td', { class: 'num ouro' }, brl(r.comissao_produtos)))))))
+      : h('div', { class: 'vazio' }, 'Nenhum recepcionista cadastrado. Cadastre na aba Equipe para acompanhar as comissões de 20% sobre produtos.')
+  );
+
+  const listaAtend = h('div', { class: 'tabela-wrap' }, h('table', {},
+    h('thead', {}, h('tr', {}, ['Data', 'Hora', 'Cliente', 'Barbeiro', 'Serviços', 'Pagamento', 'Total', 'Comissão', 'Situação'].map((x, i) => h('th', { class: i === 6 || i === 7 ? 'num' : '' }, x)))),
     h('tbody', {}, rel.atendimentos.map((a) => h('tr', {},
       h('td', {}, dataCurta(a.data)), h('td', {}, a.horario), h('td', {}, a.cliente_nome), h('td', {}, a.barbeiro_nome),
-      h('td', {}, a.itens.map((i) => i.nome).join(', ')), h('td', { class: 'num' }, brl(a.total)), h('td', { class: 'num ouro' }, brl(a.comissao)),
+      h('td', {}, a.itens.map((i) => i.nome).join(', ')),
+      h('td', {}, a.forma_pagamento ? nomeForma(a.forma_pagamento) : '—'),
+      h('td', { class: 'num' }, brl(a.total)),
+      h('td', { class: 'num ouro' }, `${brl(a.comissao)} (${a.comissao_percent}%)`),
       h('td', {}, a.status === 'concluido' ? 'Concluído' : 'Agendado'))))));
+
+  const listaProds = h('div', { class: 'tabela-wrap' }, h('table', {},
+    h('thead', {}, h('tr', {}, ['Data', 'Produto', 'Qtd', 'Cliente', 'Vendedor', 'Pagamento', 'Total', 'Comissão (20%)'].map((x, i) => h('th', { class: i === 2 || i === 6 || i === 7 ? 'num' : '' }, x)))),
+    h('tbody', {}, rel.vendas_produtos.map((v) => h('tr', {},
+      h('td', {}, dataCurta(v.data)), h('td', {}, v.nome), h('td', { class: 'num' }, v.quantidade),
+      h('td', {}, v.cliente_nome || 'Venda avulsa'),
+      h('td', {}, `${v.vendedor_nome || '—'} (${v.vendedor_tipo === 'recepcionista' ? 'Recep.' : 'Barbeiro'})`),
+      h('td', {}, nomeForma(v.forma_pagamento)),
+      h('td', { class: 'num' }, brl(v.total)),
+      h('td', { class: 'num ouro' }, brl(v.comissao)))))));
 
   app.replaceChildren(
     h('div', { class: 'cabeca' },
       h('div', {}, h('h1', {}, 'Comissões'),
-        h('p', { class: 'sub' }, `Cada barbeiro recebe ${rel.comissao_percent}% do valor dos serviços que realiza. A comissão só entra no total quando o atendimento é marcado como concluído.`)),
+        h('p', { class: 'sub' }, 'Comissão escalonada mensal para serviços + 20% sobre produtos vendidos por barbeiros e recepcionistas.')),
       filtro),
+    faixasBar,
     h('div', { class: 'totais' },
-      h('div', { class: 'total destaque' }, h('span', {}, 'Comissões a pagar'), h('strong', {}, brl(t.comissao))),
-      h('div', { class: 'total' }, h('span', {}, 'Faturado (concluídos)'), h('strong', {}, brl(t.faturado))),
-      h('div', { class: 'total' }, h('span', {}, 'Ainda agendado'), h('strong', {}, brl(t.previsto))),
-      h('div', { class: 'total' }, h('span', {}, 'Comissão prevista'), h('strong', {}, brl(t.comissao_prevista)))),
-    tabela,
-    rel.atendimentos.length ? h('details', { class: 'ate' }, h('summary', {}, `Todos os atendimentos do período (${rel.atendimentos.length})`), lista) : null
+      h('div', { class: 'total destaque' }, h('span', {}, 'Comissões a pagar (total)'), h('strong', {}, brl(t.comissao))),
+      h('div', { class: 'total' }, h('span', {}, 'Faturado (serv. + prod.)'), h('strong', {}, brl(t.faturado))),
+      h('div', { class: 'total' }, h('span', {}, 'Barbeiros / Recepção'), h('strong', {}, `${brl(t.comissao_barbeiros)} / ${brl(t.comissao_recepcionistas)}`)),
+      h('div', { class: 'total' }, h('span', {}, 'Comissão prevista (agend.)'), h('strong', {}, brl(t.comissao_prevista)))),
+    tabelaBarbeiros,
+    tabelaRecep,
+    rel.atendimentos.length ? h('details', { class: 'ate' }, h('summary', {}, `Todos os atendimentos do período (${rel.atendimentos.length})`), listaAtend) : null,
+    rel.vendas_produtos.length ? h('details', { class: 'ate' }, h('summary', {}, `Todas as vendas de produtos do período (${rel.vendas_produtos.length})`), listaProds) : null
   );
 }
 
 // ───────── virada do dia ─────────
-// Se o site ficar aberto de um dia para o outro (ou o celular voltar do bloqueio), a agenda
-// e o período das comissões passam sozinhos para o novo dia.
+// Se o site ficar aberto de um dia para o outro (ou o celular voltar do bloqueio), a agenda,
+// o caixa e o período das comissões passam sozinhos para o novo dia.
 function conferirVirada() {
   const d = hoje();
   if (d === state.diaVisto) return;
   state.diaVisto = d;
   state.data = d;
+  state.caixaData = d;
   state.de = inicioDoMes(d);
   state.ate = d;
   // não redesenha no meio de um formulário aberto nem na tela de login

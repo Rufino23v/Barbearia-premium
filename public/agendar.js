@@ -23,11 +23,11 @@ function lerLembrar() {
     const raw = localStorage.getItem(CHAVE_LEMBRAR);
     if (!raw) return null;
     const obj = JSON.parse(raw);
-    return obj && typeof obj.telefone === 'string' && typeof obj.senha === 'string' ? obj : null;
+    return obj && typeof obj.telefone === 'string' && typeof obj.data_nascimento === 'string' ? obj : null;
   } catch { return null; }
 }
-function salvarLembrar(telefone, senha) {
-  localStorage.setItem(CHAVE_LEMBRAR, JSON.stringify({ telefone, senha }));
+function salvarLembrar(telefone, data_nascimento) {
+  localStorage.setItem(CHAVE_LEMBRAR, JSON.stringify({ telefone, data_nascimento }));
 }
 function limparLembrar() {
   localStorage.removeItem(CHAVE_LEMBRAR);
@@ -90,7 +90,7 @@ async function api(metodo, url, corpo) {
     throw new Error('Sem conexão com o servidor. Verifique sua internet e tente de novo.');
   }
   const j = await r.json().catch(() => ({}));
-  if (r.status === 401 && !/\/(login|cadastro|esqueci-senha|redefinir-senha)$/.test(url)) {
+  if (r.status === 401 && !/\/(login|cadastro)$/.test(url)) {
     limparToken();
     telaEntrada('entrar', j.erro);
     throw new Error('sessao');
@@ -122,19 +122,23 @@ function mostrarErro(e) {
   app.replaceChildren(h('div', { class: 'vazio' }, e.message, h('br'), h('br'), h('button', { class: 'btn sec', onclick: () => telaArea() }, 'Tentar de novo')));
 }
 
-// ───────── entrar / criar cadastro ─────────
+// ───────── entrar / criar cadastro (sem senha: nome, celular e data de nascimento) ─────────
+function hojeLocal() {
+  const d = new Date();
+  const p = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+}
+
 function telaEntrada(modo = 'entrar', mensagem = '') {
   desenharMenu(false);
   const cadastro = modo === 'cadastro';
   const salvo = !cadastro ? lerLembrar() : null;
-  const nome = h('input', { required: true, maxlength: 100, autocomplete: 'name' });
+  const nome = h('input', { required: true, maxlength: 100, autocomplete: 'name', placeholder: 'Seu nome completo' });
   const tel = campoTelefone(salvo ? mascaraTelefone(salvo.telefone) : '');
-  const senha = h('input', {
-    type: 'password', required: true, minlength: 6, maxlength: 100,
-    autocomplete: cadastro ? 'new-password' : 'current-password',
-    value: salvo ? salvo.senha : '',
+  const nasc = h('input', {
+    type: 'date', required: true, max: hojeLocal(), autocomplete: 'bday',
+    value: salvo ? salvo.data_nascimento : '',
   });
-  const senha2 = h('input', { type: 'password', required: true, maxlength: 100, autocomplete: 'new-password' });
   const lembrar = h('input', { type: 'checkbox', checked: cadastro ? true : !!salvo });
   const msg = h('p', { class: 'erro-form' }, mensagem || '');
   const botao = h('button', { class: 'btn largo', type: 'submit' }, cadastro ? 'Criar cadastro' : 'Entrar');
@@ -144,18 +148,16 @@ function telaEntrada(modo = 'entrar', mensagem = '') {
     onsubmit: async (e) => {
       e.preventDefault();
       msg.textContent = '';
-      if (cadastro && !nome.value.trim()) { msg.textContent = 'Informe seu nome.'; return nome.focus(); }
+      if (cadastro && !nome.value.trim()) { msg.textContent = 'Informe seu nome completo.'; return nome.focus(); }
       if (tel.value.replace(/\D/g, '').length < 10) { msg.textContent = 'Informe seu celular com DDD.'; return tel.focus(); }
-      if (cadastro && senha.value.length < 6) { msg.textContent = 'A senha precisa ter pelo menos 6 caracteres.'; return senha.focus(); }
-      if (cadastro && senha.value !== senha2.value) { msg.textContent = 'As senhas não são iguais.'; return senha2.focus(); }
-      if (!senha.value) { msg.textContent = 'Informe sua senha.'; return senha.focus(); }
+      if (!nasc.value) { msg.textContent = 'Informe sua data de nascimento.'; return nasc.focus(); }
       botao.disabled = true;
       try {
         const r = cadastro
-          ? await api('POST', '/api/cliente/cadastro', { nome: nome.value, telefone: tel.value, senha: senha.value })
-          : await api('POST', '/api/cliente/login', { telefone: tel.value, senha: senha.value });
+          ? await api('POST', '/api/cliente/cadastro', { nome: nome.value, telefone: tel.value, data_nascimento: nasc.value })
+          : await api('POST', '/api/cliente/login', { telefone: tel.value, data_nascimento: nasc.value });
         salvarToken(r.token, lembrar.checked);
-        if (lembrar.checked) salvarLembrar(tel.value, senha.value);
+        if (lembrar.checked) salvarLembrar(tel.value, nasc.value);
         else limparLembrar();
         aviso(cadastro ? `Cadastro criado. Bem-vindo, ${r.cliente.nome.split(' ')[0]}!` : `Olá, ${r.cliente.nome.split(' ')[0]}!`);
         if (cadastro) telaNovo(); else telaArea();
@@ -167,124 +169,20 @@ function telaEntrada(modo = 'entrar', mensagem = '') {
   },
     h('h1', {}, 'Agende seu horário'),
     h('p', { class: 'sub' }, cadastro
-      ? 'Crie seu cadastro uma vez e agende quando quiser. Seus atendimentos ficam salvos aqui.'
-      : 'Entre com seu celular e senha para agendar, ver ou cancelar seus horários.'),
+      ? 'Cadastre-se rapidamente com seu nome completo, celular e data de nascimento — sem senha.'
+      : 'Entre com seu celular e data de nascimento para agendar, ver ou cancelar seus horários.'),
     h('div', { class: 'troca-modo' },
       h('button', { type: 'button', class: !cadastro ? 'ativa' : '', onclick: () => telaEntrada('entrar') }, 'Entrar'),
       h('button', { type: 'button', class: cadastro ? 'ativa' : '', onclick: () => telaEntrada('cadastro') }, 'Criar cadastro')),
-    cadastro ? h('label', { class: 'campo' }, 'Seu nome', nome) : null,
-    h('label', { class: 'campo' }, 'Celular (com DDD)', tel),
-    h('label', { class: 'campo' }, cadastro ? 'Crie uma senha (mínimo 6 caracteres)' : 'Senha', senha),
-    cadastro ? h('label', { class: 'campo' }, 'Repita a senha', senha2) : null,
-    h('label', { class: 'lembrar-linha' }, lembrar, h('span', {}, 'Lembrar celular e senha neste dispositivo')),
+    cadastro ? h('label', { class: 'campo' }, 'Nome completo', nome) : null,
+    h('label', { class: 'campo' }, 'Número de celular (com DDD)', tel),
+    h('label', { class: 'campo' }, 'Data de nascimento', nasc),
+    h('label', { class: 'lembrar-linha' }, lembrar, h('span', {}, 'Lembrar meus dados neste dispositivo')),
     msg,
-    botao,
-    !cadastro
-      ? h('div', { class: 'acoes-entrada' },
-          h('button', { type: 'button', class: 'link-btn', onclick: () => telaRecuperarSenha(tel.value) }, 'Esqueceu a senha?'))
-      : null
+    botao
   );
   app.replaceChildren(form);
   if (!salvo) (cadastro ? nome : tel).focus();
-}
-
-// ───────── recuperação de senha por SMS (código de 5 dígitos) ─────────
-function telaRecuperarSenha(telInicial = '') {
-  desenharMenu(false);
-  const tel = campoTelefone(telInicial ? mascaraTelefone(telInicial) : '');
-  const msg = h('p', { class: 'erro-form' });
-  const botao = h('button', { class: 'btn largo', type: 'submit' }, 'Enviar código por SMS');
-
-  const form = h('form', {
-    class: 'cartao-entrada', novalidate: true,
-    onsubmit: async (e) => {
-      e.preventDefault();
-      msg.textContent = '';
-      if (tel.value.replace(/\D/g, '').length < 10) { msg.textContent = 'Informe seu celular com DDD.'; return tel.focus(); }
-      botao.disabled = true;
-      try {
-        const r = await api('POST', '/api/cliente/esqueci-senha', { telefone: tel.value });
-        aviso('Código de 5 dígitos enviado por SMS.');
-        telaConfirmarCodigo(r.telefone || tel.value, r.modo_local ? r.codigo_local : null);
-      } catch (err) {
-        msg.textContent = err.message;
-        botao.disabled = false;
-      }
-    },
-  },
-    h('h1', {}, 'Recuperar senha'),
-    h('p', { class: 'sub' }, 'Confirme o número do seu celular cadastrado. Vamos enviar um código de verificação de 5 dígitos por SMS.'),
-    h('label', { class: 'campo' }, 'Celular cadastrado (com DDD)', tel),
-    msg,
-    botao,
-    h('div', { class: 'acoes-entrada' },
-      h('button', { type: 'button', class: 'link-btn', onclick: () => telaEntrada('entrar') }, 'Voltar para entrar'))
-  );
-  app.replaceChildren(form);
-  tel.focus();
-}
-
-function telaConfirmarCodigo(telefone, codigoLocal = null) {
-  desenharMenu(false);
-  const codigo = h('input', {
-    type: 'text', inputmode: 'numeric', autocomplete: 'one-time-code', maxlength: 5, required: true, placeholder: '00000',
-    oninput: (e) => { e.target.value = e.target.value.replace(/\D/g, '').slice(0, 5); },
-  });
-  const senha = h('input', { type: 'password', required: true, minlength: 6, maxlength: 100, autocomplete: 'new-password' });
-  const senha2 = h('input', { type: 'password', required: true, maxlength: 100, autocomplete: 'new-password' });
-  const msg = h('p', { class: 'erro-form' });
-  const avisoLocal = codigoLocal ? h('p', { class: 'nota aviso-local' }, `Modo de teste local — código SMS gerado: ${codigoLocal}`) : null;
-  const botao = h('button', { class: 'btn largo', type: 'submit' }, 'Confirmar e salvar nova senha');
-  const reenviar = h('button', {
-    type: 'button', class: 'link-btn',
-    onclick: async () => {
-      msg.textContent = '';
-      reenviar.disabled = true;
-      try {
-        const r = await api('POST', '/api/cliente/esqueci-senha', { telefone });
-        aviso('Novo código enviado por SMS.');
-        if (r.modo_local && avisoLocal) avisoLocal.textContent = `Modo de teste local — código SMS gerado: ${r.codigo_local}`;
-      } catch (err) { msg.textContent = err.message; }
-      reenviar.disabled = false;
-    },
-  }, 'Reenviar código');
-
-  const form = h('form', {
-    class: 'cartao-entrada', novalidate: true,
-    onsubmit: async (e) => {
-      e.preventDefault();
-      msg.textContent = '';
-      if (codigo.value.length !== 5) { msg.textContent = 'Digite os 5 dígitos do código recebido no SMS.'; return codigo.focus(); }
-      if (senha.value.length < 6) { msg.textContent = 'A nova senha precisa ter pelo menos 6 caracteres.'; return senha.focus(); }
-      if (senha.value !== senha2.value) { msg.textContent = 'As senhas não são iguais.'; return senha2.focus(); }
-      botao.disabled = true;
-      try {
-        const r = await api('POST', '/api/cliente/redefinir-senha', { telefone, codigo: codigo.value, nova_senha: senha.value });
-        const tinhaLembrar = !!lerLembrar();
-        salvarToken(r.token, tinhaLembrar);
-        if (tinhaLembrar) salvarLembrar(telefone, senha.value);
-        aviso('Senha atualizada com sucesso!');
-        telaArea();
-      } catch (err) {
-        msg.textContent = err.message;
-        botao.disabled = false;
-      }
-    },
-  },
-    h('h1', {}, 'Digite o código'),
-    h('p', { class: 'sub' }, `Enviamos um código de 5 dígitos por SMS para ${telefone}. Ele vale por 15 minutos.`),
-    avisoLocal,
-    h('label', { class: 'campo' }, 'Código de 5 dígitos', codigo),
-    h('label', { class: 'campo' }, 'Nova senha (mínimo 6 caracteres)', senha),
-    h('label', { class: 'campo' }, 'Repita a nova senha', senha2),
-    msg,
-    botao,
-    h('div', { class: 'acoes-entrada' },
-      reenviar,
-      h('button', { type: 'button', class: 'link-btn', onclick: () => telaRecuperarSenha(telefone) }, 'Trocar celular'))
-  );
-  app.replaceChildren(form);
-  codigo.focus();
 }
 
 // ───────── minha área ─────────
@@ -365,12 +263,22 @@ async function telaNovo() {
   let primeiro = dataMin;
   for (let i = 0; i < 60 && !atende(primeiro) && primeiro < ultimoDia; i++) primeiro = somaDias(primeiro, 1);
 
+  const diasAlto = info.dias_preco_alto || [4, 5, 6];
+  const precoDoDia = (s, dStr) => (s.preco_qui_sab != null && dStr && diasAlto.includes(diaSemana(dStr)) ? s.preco_qui_sab : s.preco);
+
   const totalEl = h('div', { class: 't' });
   const qtdEl = h('small', {});
   const erro = h('p', { class: 'erro-form' });
   const temAPartir = () => info.servicos.some((s) => sel.has(s.id) && s.a_partir);
+  const data = h('input', { type: 'date', min: dataMin, max: ultimoDia, value: primeiro, required: true });
+
+  const precoEls = [];
   const atualizarSoma = () => {
-    const t = info.servicos.filter((s) => sel.has(s.id)).reduce((s, x) => s + x.preco, 0);
+    const dStr = data.value || primeiro;
+    precoEls.forEach(({ s, el }) => {
+      el.textContent = (s.a_partir ? 'a partir de ' : '') + brl(precoDoDia(s, dStr));
+    });
+    const t = info.servicos.filter((s) => sel.has(s.id)).reduce((s, x) => s + precoDoDia(x, dStr), 0);
     totalEl.textContent = (temAPartir() ? 'a partir de ' : '') + brl(t);
     qtdEl.textContent = sel.size === 0 ? 'Nenhum serviço escolhido' : sel.size === 1 ? '1 serviço escolhido' : `${sel.size} serviços escolhidos`;
   };
@@ -381,9 +289,16 @@ async function telaNovo() {
     if (!itens.length) return null;
     return h('div', { class: 'grupo-servicos' }, h('h3', {}, titulo), itens.map((s) => {
       const cb = h('input', { type: 'checkbox', value: s.id });
+      const pEl = h('span', { class: 'p' }, (s.a_partir ? 'a partir de ' : '') + brl(precoDoDia(s, primeiro)));
+      precoEls.push({ s, el: pEl });
+      const detalhe = s.itens.length && cat !== 'procedimento'
+        ? h('small', {}, s.itens.join(' · '))
+        : (s.preco_qui_sab != null && s.preco_qui_sab !== s.preco
+            ? h('small', {}, `Ter–Qua ${brl(s.preco)} · Qui–Sáb ${brl(s.preco_qui_sab)}`)
+            : null);
       const linha = h('label', { class: 'opcao' }, cb,
-        h('span', { class: 'n' }, s.nome, s.itens.length && cat !== 'procedimento' ? h('small', {}, s.itens.join(' · ')) : null),
-        h('span', { class: 'p' }, (s.a_partir ? 'a partir de ' : '') + brl(s.preco)));
+        h('span', { class: 'n' }, s.nome, detalhe),
+        pEl);
       cb.addEventListener('change', () => {
         if (cb.checked) sel.add(s.id); else sel.delete(s.id);
         linha.classList.toggle('sel', cb.checked);
@@ -396,7 +311,7 @@ async function telaNovo() {
   const selB = h('select', { onchange: carregarHorarios },
     h('option', { value: '' }, 'Sem preferência (qualquer barbeiro livre)'),
     info.barbeiros.map((b) => h('option', { value: b.id }, b.nome)));
-  const data = h('input', { type: 'date', min: dataMin, max: ultimoDia, value: primeiro, required: true, onchange: carregarHorarios });
+  data.addEventListener('change', () => { atualizarSoma(); carregarHorarios(); });
   const diaTexto = h('p', { class: 'dia-extenso' });
   const chips = h('div', { class: 'chips', role: 'group', 'aria-label': 'Horários' });
   const obs = h('textarea', { maxlength: 300, placeholder: 'Algum detalhe para o barbeiro? (opcional)' });

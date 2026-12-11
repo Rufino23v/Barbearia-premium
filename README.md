@@ -9,48 +9,52 @@ Os dados ficam salvos no **Turso** (SQLite na nuvem) e a aplicação roda na **V
 ## Funcionalidades
 
 ### Painel da Barbearia (`/`)
-Protegido por senha (`ADMIN_PASSWORD`). Possui cinco abas:
+Protegido por senha (`ADMIN_PASSWORD`). Possui seis abas:
 
 1. **Agenda**
-   - Grade diária de horários por barbeiro (`09:00` às `11:00` e `13:00` às `19:00`).
+   - Grade diária de horários por barbeiro (`09:00` às `11:00` e `13:00` às `19:00`), com horários personalizáveis por barbeiro e por dia.
    - Sempre abre na **data local do dispositivo** que está acessando e atualiza automaticamente na virada do dia se a aba ficar aberta.
-   - Criação, edição, remarcação, conclusão e cancelamento de atendimentos (com soma automática de serviços e ajuste na hora para serviços *"a partir de"*).
+   - Criação, edição, remarcação, conclusão e cancelamento de atendimentos (com soma automática de serviços, ajuste na hora para serviços *"a partir de"* e preço automático por dia da semana para Corte e Barba).
+   - **Conclusão de atendimento:** exige a **forma de pagamento** (`débito`, `crédito`, `pix` ou `dinheiro`) e permite adicionar **produtos adquiridos** (nunca exibidos no agendamento), escolhendo quem vendeu (barbeiro ou recepcionista).
    - Identificação visual de agendamentos feitos online (*"Agendado pelo cliente"*).
    - **Configurar agenda (abertura e fechamento):**
      - Abrir ou fechar a agenda online com um clique (sem bloquear o uso interno da agenda pelo administrador);
      - Definir data inicial de liberação para clientes (padrão: `04/12/2026`);
      - Escolher quais dias da semana atendem (padrão: terça a sábado, com domingos e segundas restritos);
      - Bloquear datas específicas (folgas e feriados).
-2. **Serviços e combos**
-   - Cadastro e edição de procedimentos, combos premium e assinatura.
-   - Suporte a preço fixo ou *"a partir de"*.
-   - Já vem preenchido automaticamente no primeiro acesso.
-3. **Barbeiros**
-   - Cadastro, edição e remoção lógica (histórico e comissões são preservados).
-   - Conexão individual com o **Google Agenda** de cada barbeiro.
-4. **Clientes**
-   - Link pronto `/agendar` com botão **Copiar link** para enviar no WhatsApp/Instagram.
-   - Busca por nome ou número de celular.
-   - Ficha completa ao clicar no cliente: quantidade de atendimentos, agendamentos futuros, total gasto, histórico completo (concluídos, agendados e cancelados), edição de nome/celular e redefinição manual de senha.
-   - Agendamentos feitos pelo painel informando celular já criam e vinculam a ficha do cliente automaticamente.
-5. **Comissões**
-   - Cálculo automático de **40%** por atendimento, separado em **Comissões a pagar** (concluídos) e **Comissão prevista** (ainda agendados).
-   - Abre sempre do dia 1º do mês atual até o dia atual do dispositivo, com filtro livre por período.
+2. **Caixa**
+   - Abertura e fechamento diário do caixa (com opção de reabertura para ajustes).
+   - Exibe todos os serviços prestados e produtos adquiridos no dia, com lançamento de venda avulsa e seleção/edição da forma de pagamento (`débito`, `crédito`, `pix` e `dinheiro`).
+   - Ao fechar o caixa, gera e salva permanentemente o **relatório diário** (total do dia, serviços prestados, produtos adquiridos, comissões de cada barbeiro e recepcionista e totais por forma de pagamento).
+   - **Extrato do caixa** com histórico de todos os dias para consulta rápida de qualquer relatório.
+3. **Serviços e combos**
+   - Cadastro e edição de procedimentos, combos premium, assinatura e **produtos** (12 produtos iniciais cadastrados).
+   - Suporte a preço fixo, *"a partir de"* e **dois valores por dia da semana** (Terça e Quarta: Corte R$ 45 / Barba R$ 40; Quinta a Sábado: Corte R$ 50 / Barba R$ 45).
+4. **Equipe (Barbeiros e Recepcionistas)**
+   - Cadastro, edição e remoção lógica de **barbeiros** (com conexão individual ao **Google Agenda**) e **recepcionistas** (20% sobre venda de produtos).
+5. **Clientes**
+   - Botão **Novo cliente** (nome, telefone e data de nascimento) e link pronto `/agendar` com botão **Copiar link**.
+   - Busca por nome ou número de celular e ficha completa com histórico de atendimentos e edição de dados.
+6. **Comissões**
+   - **Escalonamento mensal por barbeiro** baseado no faturamento de serviços do mês anterior:
+     - Até R$ 3.299 → **40%**
+     - R$ 3.300 a R$ 4.299 → **42%**
+     - A partir de R$ 4.300 → **45%**
+   - **Produtos:** **20%** de comissão sobre o valor vendido para o barbeiro ou recepcionista.
+   - Exibe tanto a faixa vigente quanto a projeção da faixa do próximo mês.
 
 ### Área do Cliente (`/agendar`)
 Acessível pelo celular ou computador sem precisar da senha do painel:
 
-- **Cadastro e login** por celular (com máscara automática) + senha (armazenada com hash `scrypt`).
-- **Lembrar celular e senha neste dispositivo:** mantém o cliente conectado e preenche os campos automaticamente quando marcado; se desmarcado, encerra a sessão ao fechar o navegador e limpa os dados salvos.
-- **Recuperação de senha ("Esqueceu a senha?"):** confirma o número de celular e envia um **código aleatório de 5 dígitos por SMS** (validade de 15 minutos, limite de 5 tentativas e intervalo de 1 minuto entre reenvios).
+- **Cadastro e login sem senha:** cadastro com **nome completo, número de celular e data de nascimento**; login apenas com celular + data de nascimento e opção de lembrar os dados no dispositivo.
 - **Agendamento online:**
-  - Escolha de **quantos procedimentos, combos ou assinaturas quiser, sem limite**, com cálculo do total em tempo real;
+  - Escolha de **quantos procedimentos, combos ou assinaturas quiser, sem limite**, com atualização automática dos preços conforme o dia da semana (Ter–Qua vs Qui–Sáb) — produtos não aparecem no agendamento;
   - Escolha do barbeiro ou *"Sem preferência (qualquer barbeiro livre)"*;
   - Exibe apenas horários realmente livres (sem expor dados de outros clientes), respeitando a data de abertura, dias da semana permitidos, datas bloqueadas e horários que já passaram;
-  - Salva o agendamento direto na agenda do SaaS (e no Google Agenda do barbeiro, se conectado).
+  - Salva o agendamento direto na agenda do sistema (e no Google Agenda do barbeiro, se conectado).
 - **Meus agendamentos e cancelamento:**
   - Lista próximos atendimentos com botão **Cancelar agendamento** (libera o horário na hora e remove o evento do Google Agenda);
-  - Exibe o histórico completo de atendimentos (inclusive os marcados anteriormente pela barbearia com o mesmo celular).
+  - Exibe o histórico completo de atendimentos.
 
 ---
 

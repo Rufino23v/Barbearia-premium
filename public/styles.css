@@ -229,13 +229,46 @@ tr.clicavel:hover td { background: var(--superficie-2); }
 .datas-fechadas { display: flex; flex-wrap: wrap; gap: 6px; }
 .x-mini { background: none; border: 0; color: var(--erro); font-weight: 700; padding: 0 2px; }
 
+/* ── Caixa, Pagamentos, Produtos e Faixas ── */
+.formas-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-bottom: 16px; }
+.forma-btn {
+  background: var(--superficie-2); border: 1px solid var(--linha); border-radius: var(--raio);
+  padding: 10px 8px; text-align: center; font-weight: 600; font-size: 14px; color: var(--suave);
+  transition: border-color .15s, background .15s, color .15s;
+}
+.forma-btn:hover { border-color: var(--ouro-escuro); color: var(--texto); }
+.forma-btn.sel { background: rgba(212,166,74,.14); border-color: var(--ouro); color: var(--ouro-claro); }
+.cards-formas { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; margin-bottom: 24px; }
+.card-forma { background: var(--superficie); border: 1px solid var(--linha); border-radius: var(--raio); padding: 14px 16px; }
+.card-forma .rotulo { color: var(--suave); font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; }
+.card-forma strong { display: block; font-family: var(--serif); font-size: 26px; color: var(--ouro-claro); margin-top: 2px; }
+.card-forma small { color: var(--suave); font-size: 12px; }
+.caixa-barra { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; padding: 16px 18px; background: var(--superficie); border: 1px solid var(--linha); border-radius: var(--raio); margin-bottom: 22px; }
+.caixa-barra .acoes { display: flex; flex-wrap: wrap; gap: 8px; }
+.selo.aviso-cor { border-color: var(--ouro-escuro); color: var(--ouro-claro); }
+.prod-linha { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 12px; background: var(--superficie-2); border: 1px solid var(--linha); border-radius: var(--raio); margin-bottom: 8px; flex-wrap: wrap; }
+.prod-linha .info { flex: 1; min-width: 160px; }
+.prod-linha .info strong { display: block; font-size: 14px; }
+.prod-linha .info small { color: var(--suave); font-size: 12px; }
+.prod-add-box { background: var(--superficie-2); border: 1px solid var(--linha); border-radius: var(--raio); padding: 14px; margin-bottom: 14px; }
+.faixas-bar { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 22px; }
+.faixa-pill { background: var(--superficie); border: 1px solid var(--linha); border-radius: var(--raio); padding: 8px 14px; font-size: 13px; color: var(--suave); }
+.faixa-pill strong { color: var(--ouro-claro); margin-left: 4px; }
+.sel-inline { background: var(--superficie-2); border: 1px solid var(--linha); border-radius: 4px; padding: 4px 8px; font-size: 13px; color: var(--texto); }
+.sel-inline:focus { border-color: var(--ouro); outline: none; }
+.preco-duplo { display: inline-flex; flex-direction: column; align-items: flex-end; line-height: 1.15; }
+.preco-duplo .sub-preco { font-family: var(--sans); font-size: 12px; color: var(--suave); font-weight: 500; }
+.tag-pag { display: inline-block; font-size: 11px; padding: 1px 7px; border-radius: 99px; background: rgba(212,166,74,.12); color: var(--ouro-claro); border: 1px solid var(--ouro-escuro); margin-left: 6px; font-weight: 600; vertical-align: middle; }
+
 @media (max-width: 760px) {
   .topo-in { flex-wrap: wrap; gap: 0; padding: 0 12px; }
   .marca img { height: 84px; margin: 2px 0; }
   .abas { margin-left: 0; width: 100%; }
+  .abas button { padding: 12px 12px; font-size: 14px; }
   .conteudo { padding: 22px 12px 70px; }
   .lista-preco { grid-template-columns: 1fr; }
   .linha-campos { grid-template-columns: 1fr; }
+  .formas-grid { grid-template-columns: repeat(2, 1fr); }
   .modal-caixa { padding: 20px; }
   .soma { margin: 18px -20px -20px; padding: 14px 20px; bottom: -20px; }
 }

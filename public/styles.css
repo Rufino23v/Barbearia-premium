@@ -260,6 +260,40 @@ tr.clicavel:hover td { background: var(--superficie-2); }
 .preco-duplo .sub-preco { font-family: var(--sans); font-size: 12px; color: var(--suave); font-weight: 500; }
 .tag-pag { display: inline-block; font-size: 11px; padding: 1px 7px; border-radius: 99px; background: rgba(212,166,74,.12); color: var(--ouro-claro); border: 1px solid var(--ouro-escuro); margin-left: 6px; font-weight: 600; vertical-align: middle; }
 
+/* ── Seleção de cliente no agendamento manual e bloqueio geral de horários ── */
+.cliente-manual-box { margin-bottom: 14px; }
+.lista-clientes-sel {
+  display: grid; gap: 6px; max-height: 185px; overflow-y: auto; margin-top: 8px;
+  padding: 6px; border: 1px solid var(--linha); border-radius: var(--raio); background: var(--fundo);
+}
+.cliente-sel-item {
+  width: 100%; display: flex; justify-content: space-between; align-items: center; gap: 10px;
+  padding: 9px 12px; border: 1px solid var(--linha); border-radius: var(--raio);
+  background: var(--superficie-2); text-align: left;
+}
+.cliente-sel-item:hover { border-color: var(--ouro); }
+.cliente-sel-item.sel { border-color: var(--ouro); background: rgba(212,166,74,.14); }
+.cliente-sel-item strong { color: var(--texto); font-size: 14px; }
+.cliente-sel-item span { color: var(--suave); font-size: 13px; white-space: nowrap; }
+.cliente-sel-vazio { padding: 14px 10px; text-align: center; color: var(--suave); font-size: 13px; }
+.cliente-sel-ativo {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  padding: 10px 12px; border: 1px solid var(--ouro); border-radius: var(--raio);
+  background: rgba(212,166,74,.1);
+}
+.cliente-sel-ativo strong { display: block; color: var(--ouro-claro); font-size: 15px; }
+.cliente-sel-ativo small { color: var(--suave); font-size: 13px; }
+.chips-bloq { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 8px; }
+.chip-bloq {
+  padding: 10px 6px; border-radius: var(--raio); font-weight: 700; font-size: 14px;
+  border: 1px solid var(--ouro-escuro); background: rgba(212,166,74,.12); color: var(--ouro-claro);
+}
+.chip-bloq:hover { border-color: var(--ouro); }
+.chip-bloq.bloqueado {
+  border-color: #5a2a22; background: var(--superficie-2); color: var(--erro);
+  text-decoration: line-through; opacity: .75;
+}
+
 @media (max-width: 760px) {
   .topo-in { flex-wrap: wrap; gap: 0; padding: 0 12px; }
   .marca img { height: 84px; margin: 2px 0; }

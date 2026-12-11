@@ -191,6 +191,7 @@ async function telaAgenda() {
       inputData,
       h('button', { class: 'btn sec', 'aria-label': 'Próximo dia', onclick: () => { state.data = proximoDiaUtil(state.data, 1); render(); } }, '›'),
       h('button', { class: 'btn sec', onclick: () => { state.data = hoje(); render(); } }, 'Hoje'),
+      ag.atende && cfg ? h('button', { class: 'btn sec', onclick: () => modalHorariosGeral(ag) }, 'Bloquear / liberar horários') : null,
       cfg ? h('button', { class: 'btn sec', onclick: () => modalConfigAgenda(cfg) }, 'Configurar agenda') : null
     )
   );
@@ -207,8 +208,9 @@ async function telaAgenda() {
   }
   if (!ag.slots.length) {
     app.replaceChildren(topo, h('div', { class: 'vazio' },
-      'Nenhum horário ativo para este dia. ',
+      'Nenhum horário liberado para este dia. ',
       h('div', { style: 'margin-top:12px;display:flex;gap:8px;justify-content:center;flex-wrap:wrap' },
+        cfg ? h('button', { class: 'btn mini', onclick: () => modalHorariosGeral(ag) }, 'Bloquear / liberar horários') : null,
         ag.barbeiros.map((b) => h('button', { class: 'btn sec mini', onclick: () => modalHorariosBarbeiro(ag, b) }, `Horários de ${b.nome}`)))));
     return;
   }
@@ -262,16 +264,23 @@ async function telaAgenda() {
   app.replaceChildren(topo, h('div', { class: 'grade-wrap' }, grade), resumo);
 }
 
-function modalAgendamento(ag, existente, novo) {
+async function modalAgendamento(ag, existente, novo) {
   const edicao = !!existente;
   const sel = new Map(); // servico_id -> preço em centavos
   if (edicao) existente.itens.forEach((i) => i.servico_id && sel.set(i.servico_id, i.preco));
 
+  let listaClientes = [];
+  if (!edicao) {
+    try { listaClientes = await api('GET', '/api/clientes'); } catch { listaClientes = []; }
+  }
+
   const nome = h('input', { required: true, maxlength: 100, value: edicao ? existente.cliente_nome : '', autocomplete: 'off' });
   const tel = h('input', {
     type: 'tel', maxlength: 30, value: edicao ? existente.cliente_telefone || '' : '', autocomplete: 'off',
+    placeholder: '(11) 91234-5678',
     oninput: (e) => { e.target.value = mascaraTelefone(e.target.value); },
   });
+  const nasc = h('input', { type: 'date', required: true });
   const obs = h('textarea', { maxlength: 300 }, edicao ? existente.observacao || '' : '');
   const data = h('input', { type: 'date', value: edicao ? existente.data : ag.data, required: true });
   const selB = h('select', {}, ag.barbeiros.map((b) => h('option', { value: b.id, selected: b.id === (edicao ? existente.barbeiro_id : novo.barbeiro_id) }, b.nome)));
@@ -287,6 +296,15 @@ function modalAgendamento(ag, existente, novo) {
   const erro = h('p', { class: 'erro-form' });
   const totalEl = h('div', { class: 't' });
   const comEl = h('small', {});
+  const subHorario = h('p', { class: 'modal-sub' });
+
+  const atualizarSubHorario = () => {
+    const hSel = selH.value || (edicao ? existente.horario : novo.horario);
+    subHorario.replaceChildren(
+      edicao ? `Agendado para ${dataCurta(data.value)} · ` : `${extenso(data.value)} · `,
+      h('strong', { style: 'color:var(--ouro-claro)' }, `Início às ${hSel}`)
+    );
+  };
 
   const atualizarSoma = () => {
     const t = [...sel.values()].reduce((s, v) => s + (Number.isFinite(v) ? v : 0), 0);
@@ -299,8 +317,76 @@ function modalAgendamento(ag, existente, novo) {
     const escolhido = selH.value;
     const ops = opcoesHorario(selB.value);
     selH.replaceChildren(...ops.map((s) => h('option', { value: s, selected: s === escolhido }, s)));
+    atualizarSubHorario();
     atualizarSoma();
   });
+  selH.addEventListener('change', atualizarSubHorario);
+
+  // ── Seleção de cliente cadastrado ou cadastro rápido de novo cliente (agendamento manual) ──
+  let modoCliente = !edicao && listaClientes.length === 0 ? 'novo' : 'cadastrado';
+  let clienteSel = null;
+  const secCliente = h('div', { class: 'cliente-manual-box' });
+
+  const normBusca = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  const inputBusca = h('input', {
+    type: 'search', class: 'entrada', placeholder: 'Buscar cliente por nome ou celular...', 'aria-label': 'Buscar cliente cadastrado', autocomplete: 'off',
+  });
+  const listaResultados = h('div', { class: 'lista-clientes-sel' });
+  const pintarResultados = () => {
+    const termo = normBusca(inputBusca.value.trim());
+    const digitos = inputBusca.value.replace(/\D/g, '');
+    const filtrados = listaClientes.filter((c) => {
+      if (!termo && !digitos) return true;
+      const nomeOk = termo && normBusca(c.nome).includes(termo);
+      const telOk = digitos && c.telefone.replace(/\D/g, '').includes(digitos);
+      return nomeOk || telOk;
+    });
+    if (!filtrados.length) {
+      listaResultados.replaceChildren(
+        h('div', { class: 'cliente-sel-vazio' },
+          listaClientes.length ? 'Nenhum cliente encontrado. ' : 'Nenhum cliente cadastrado ainda. ',
+          h('button', { type: 'button', class: 'btn sec mini', onclick: () => { modoCliente = 'novo'; if (inputBusca.value.trim() && !/\d{6,}/.test(inputBusca.value)) nome.value = inputBusca.value.trim(); pintarSecCliente(); nome.focus(); } }, '+ Cadastrar novo'))
+      );
+      return;
+    }
+    listaResultados.replaceChildren(...filtrados.slice(0, 40).map((c) => h('button', {
+      type: 'button',
+      class: 'cliente-sel-item' + (clienteSel && clienteSel.id === c.id ? ' sel' : ''),
+      onclick: () => { clienteSel = c; erro.textContent = ''; pintarSecCliente(); },
+    }, h('strong', {}, c.nome), h('span', {}, c.telefone))));
+  };
+  inputBusca.addEventListener('input', pintarResultados);
+
+  const pintarSecCliente = () => {
+    if (edicao) return;
+    const abasCli = h('div', { class: 'troca-modo', style: 'margin-bottom:12px' },
+      h('button', { type: 'button', class: modoCliente === 'cadastrado' ? 'ativa' : '', onclick: () => { modoCliente = 'cadastrado'; erro.textContent = ''; pintarSecCliente(); } }, `Cliente cadastrado (${listaClientes.length})`),
+      h('button', { type: 'button', class: modoCliente === 'novo' ? 'ativa' : '', onclick: () => { modoCliente = 'novo'; erro.textContent = ''; pintarSecCliente(); nome.focus(); } }, '+ Novo cliente')
+    );
+    if (modoCliente === 'cadastrado') {
+      if (clienteSel) {
+        secCliente.replaceChildren(
+          abasCli,
+          h('div', { class: 'cliente-sel-ativo' },
+            h('div', {}, h('strong', {}, clienteSel.nome), h('small', {}, clienteSel.telefone)),
+            h('button', { type: 'button', class: 'btn sec mini', onclick: () => { clienteSel = null; pintarSecCliente(); inputBusca.focus(); } }, 'Trocar'))
+        );
+      } else {
+        pintarResultados();
+        secCliente.replaceChildren(abasCli, inputBusca, listaResultados);
+      }
+    } else {
+      secCliente.replaceChildren(
+        abasCli,
+        h('div', { class: 'linha-campos' },
+          h('label', { class: 'campo' }, 'Nome do cliente', nome),
+          h('label', { class: 'campo' }, 'Celular (com DDD)', tel)),
+        h('label', { class: 'campo' }, 'Data de nascimento', nasc),
+        h('p', { class: 'nota', style: 'margin-top:-6px;margin-bottom:10px' }, 'O novo cliente será salvo automaticamente na aba Clientes.')
+      );
+    }
+  };
+  if (!edicao) pintarSecCliente();
 
   const pintores = [];
   const grupos = [['procedimento', 'Procedimentos'], ['combo', 'Combos premium'], ['assinatura', 'Assinatura']];
@@ -341,6 +427,7 @@ function modalAgendamento(ag, existente, novo) {
 
   data.addEventListener('change', () => {
     pintores.forEach((fn) => fn());
+    atualizarSubHorario();
     atualizarSoma();
   });
 
@@ -348,10 +435,29 @@ function modalAgendamento(ag, existente, novo) {
     erro.textContent = '';
     if (!sel.size) { erro.textContent = 'Selecione ao menos um serviço.'; return null; }
     if ([...sel.values()].some((v) => !Number.isFinite(v) || v < 0)) { erro.textContent = 'Confira o valor dos serviços "a partir de".'; return null; }
-    if (!nome.value.trim()) { erro.textContent = 'Informe o nome do cliente.'; nome.focus(); return null; }
+    if (edicao) {
+      if (!nome.value.trim()) { erro.textContent = 'Informe o nome do cliente.'; nome.focus(); return null; }
+      return {
+        barbeiro_id: Number(selB.value), data: data.value, horario: selH.value,
+        cliente_nome: nome.value, cliente_telefone: tel.value, observacao: obs.value,
+        itens: [...sel].map(([servico_id, preco]) => ({ servico_id, preco })),
+      };
+    }
+    if (modoCliente === 'cadastrado') {
+      if (!clienteSel) { erro.textContent = 'Selecione um cliente cadastrado na lista ou clique em "+ Novo cliente".'; inputBusca.focus(); return null; }
+      return {
+        barbeiro_id: Number(selB.value), data: data.value, horario: selH.value,
+        cliente_id: clienteSel.id, cliente_nome: clienteSel.nome, cliente_telefone: clienteSel.telefone, observacao: obs.value,
+        itens: [...sel].map(([servico_id, preco]) => ({ servico_id, preco })),
+      };
+    }
+    if (!nome.value.trim()) { erro.textContent = 'Informe o nome do novo cliente.'; nome.focus(); return null; }
+    if (tel.value.replace(/\D/g, '').length < 10) { erro.textContent = 'Informe o celular com DDD do novo cliente.'; tel.focus(); return null; }
+    if (!nasc.value) { erro.textContent = 'Informe a data de nascimento do novo cliente.'; nasc.focus(); return null; }
     return {
       barbeiro_id: Number(selB.value), data: data.value, horario: selH.value,
-      cliente_nome: nome.value, cliente_telefone: tel.value, observacao: obs.value,
+      _novoCliente: { nome: nome.value.trim(), telefone: tel.value, data_nascimento: nasc.value },
+      observacao: obs.value,
       itens: [...sel].map(([servico_id, preco]) => ({ servico_id, preco })),
     };
   };
@@ -360,11 +466,19 @@ function modalAgendamento(ag, existente, novo) {
     const corpo = montarCorpo();
     if (!corpo) return;
     try {
-      if (edicao) await api('PUT', `/api/agendamentos/${existente.id}`, { ...corpo, ...extra });
-      else await api('POST', '/api/agendamentos', { ...corpo, ...extra });
+      if (edicao) {
+        await api('PUT', `/api/agendamentos/${existente.id}`, { ...corpo, ...extra });
+      } else {
+        if (corpo._novoCliente) {
+          const criado = await api('POST', '/api/clientes', corpo._novoCliente);
+          corpo.cliente_id = criado.id;
+          delete corpo._novoCliente;
+        }
+        await api('POST', '/api/agendamentos', { ...corpo, ...extra });
+      }
       fecharModal();
       if (corpo.data !== state.data) state.data = corpo.data;
-      aviso(edicao ? 'Atendimento atualizado.' : 'Atendimento agendado.');
+      aviso(edicao ? 'Atendimento atualizado.' : `Atendimento agendado para ${dataCurta(corpo.data)} às ${corpo.horario}.`);
       render();
     } catch (e) { erro.textContent = e.message; }
   };
@@ -400,14 +514,16 @@ function modalAgendamento(ag, existente, novo) {
 
   const form = h('form', { onsubmit: (e) => { e.preventDefault(); salvar(); }, novalidate: true },
     h('h2', { id: 'modal-titulo' }, edicao ? 'Atendimento' : 'Novo atendimento'),
-    h('p', { class: 'modal-sub' }, edicao ? `Agendado para ${dataCurta(existente.data)} às ${existente.horario}` : `${extenso(ag.data)}`),
+    subHorario,
     resumoConcluido,
-    h('div', { class: 'linha-campos' },
-      h('label', { class: 'campo' }, 'Nome do cliente', nome),
-      h('label', { class: 'campo' }, 'Telefone (opcional)', tel)),
+    edicao
+      ? h('div', { class: 'linha-campos' },
+          h('label', { class: 'campo' }, 'Nome do cliente', nome),
+          h('label', { class: 'campo' }, 'Telefone (opcional)', tel))
+      : secCliente,
     h('div', { class: 'linha-campos' },
       h('label', { class: 'campo' }, 'Barbeiro', selB),
-      h('label', { class: 'campo' }, 'Horário', selH)),
+      h('label', { class: 'campo' }, 'Horário de início', selH)),
     edicao && h('label', { class: 'campo' }, 'Data', data),
     h('p', { class: 'modal-sub', style: 'margin-bottom:8px' }, 'Serviços (produtos são adicionados apenas na conclusão)'),
     listas,
@@ -416,6 +532,7 @@ function modalAgendamento(ag, existente, novo) {
     h('div', { class: 'soma' }, h('div', {}, totalEl, comEl), botoes)
   );
   if (!edicao) data.type = 'hidden';
+  atualizarSubHorario();
   atualizarSoma();
   abrirModal(form);
 }
@@ -932,6 +1049,99 @@ function editorHorarios(iniciais) {
       h('button', { type: 'button', class: 'btn sec mini', onclick: adicionar }, 'Adicionar horário')),
     lista);
   return { el, get: () => [...conj].sort() };
+}
+
+function modalHorariosGeral(ag, escopoInicial = 'dia') {
+  const cfg = ag.config_agenda;
+  const escopo = escopoInicial; // 'dia' ou 'padrao'
+  const basePadrao = (state.config && state.config.slots) || ['09:00', '10:00', '11:00', '13:00', '14:00', '15:00', '16:00', '17:00', '18:00', '19:00'];
+  const ativosIniciais = escopo === 'dia'
+    ? (cfg.horarios_por_dia && Object.prototype.hasOwnProperty.call(cfg.horarios_por_dia, ag.data)
+        ? cfg.horarios_por_dia[ag.data]
+        : (ag.barbeiros.length
+            ? [...new Set(ag.barbeiros.flatMap((b) => (ag.slots_por_barbeiro && ag.slots_por_barbeiro[String(b.id)]) || cfg.slots))]
+            : cfg.slots))
+    : cfg.slots;
+
+  const liberados = new Set(ativosIniciais || []);
+  const universo = new Set([...basePadrao, ...(cfg.slots || []), ...liberados]);
+  const erro = h('p', { class: 'erro-form' });
+  const gradeEl = h('div', { class: 'chips-bloq' });
+  const campoHora = h('input', { type: 'time', class: 'entrada', 'aria-label': 'Adicionar horário extra' });
+
+  const pintar = () => {
+    const ord = [...universo].sort();
+    gradeEl.replaceChildren(...ord.map((hr) => {
+      const ok = liberados.has(hr);
+      return h('button', {
+        type: 'button',
+        class: 'chip-bloq' + (ok ? ' liberado' : ' bloqueado'),
+        'aria-pressed': String(ok),
+        'data-hora': hr,
+        title: ok ? `Clique para bloquear ${hr}` : `Clique para liberar ${hr}`,
+        onclick: () => { if (liberados.has(hr)) liberados.delete(hr); else liberados.add(hr); pintar(); },
+      }, ok ? `✓ ${hr}` : `✕ ${hr}`);
+    }));
+  };
+  pintar();
+
+  const restaurar = async () => {
+    erro.textContent = '';
+    try {
+      await api('PUT', '/api/agenda/horarios-geral', { data: escopo === 'dia' ? ag.data : null, slots: null });
+      fecharModal();
+      aviso(escopo === 'dia' ? `Horários gerais de ${dataCurta(ag.data)} restaurados.` : 'Horários padrão da barbearia restaurados.');
+      render();
+    } catch (err) { erro.textContent = err.message; }
+  };
+
+  abrirModal(h('form', {
+    onsubmit: async (e) => {
+      e.preventDefault();
+      erro.textContent = '';
+      try {
+        await api('PUT', '/api/agenda/horarios-geral', {
+          data: escopo === 'dia' ? ag.data : null,
+          slots: [...liberados].sort(),
+        });
+        fecharModal();
+        aviso(escopo === 'dia'
+          ? `Horários de ${dataCurta(ag.data)} atualizados para todos os barbeiros.`
+          : 'Horários gerais da barbearia atualizados.');
+        render();
+      } catch (err) { erro.textContent = err.message; }
+    },
+  },
+    h('h2', { id: 'modal-titulo' }, 'Bloquear ou liberar horários'),
+    h('p', { class: 'modal-sub' }, escopo === 'dia'
+      ? `Toque em um horário para bloquear (✕) ou liberar (✓) para todos os barbeiros em ${dataCurta(ag.data)}.`
+      : 'Toque em um horário para bloquear (✕) ou liberar (✓) no padrão geral de todos os dias e barbeiros.'),
+    h('div', { class: 'troca-modo' },
+      h('button', { type: 'button', class: escopo === 'dia' ? 'ativa' : '', onclick: () => modalHorariosGeral(ag, 'dia') }, `Só em ${dataCurta(ag.data)}`),
+      h('button', { type: 'button', class: escopo === 'padrao' ? 'ativa' : '', onclick: () => modalHorariosGeral(ag, 'padrao') }, 'Padrão geral')),
+    h('div', { style: 'display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px' },
+      h('button', { type: 'button', class: 'btn sec mini', onclick: () => { universo.forEach((hr) => liberados.add(hr)); pintar(); } }, 'Liberar todos'),
+      h('button', { type: 'button', class: 'btn perigo mini', onclick: () => { liberados.clear(); pintar(); } }, 'Bloquear todos')),
+    gradeEl,
+    h('div', { style: 'display:flex;gap:8px;align-items:center;margin-top:14px' },
+      campoHora,
+      h('button', {
+        type: 'button', class: 'btn sec mini',
+        onclick: () => {
+          const v = (campoHora.value || '').slice(0, 5);
+          if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(v)) return;
+          universo.add(v);
+          liberados.add(v);
+          campoHora.value = '';
+          pintar();
+        },
+      }, 'Adicionar horário')),
+    erro,
+    h('div', { style: 'display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap;margin-top:18px' },
+      escopo === 'dia' && ag.horarios_geral_dia ? h('button', { class: 'btn sec', type: 'button', onclick: restaurar }, 'Voltar ao padrão') : null,
+      h('button', { class: 'btn sec', type: 'button', onclick: fecharModal }, 'Cancelar'),
+      h('button', { class: 'btn', type: 'submit' }, 'Salvar'))
+  ));
 }
 
 function modalHorariosBarbeiro(ag, barbeiro, escopoInicial = 'dia') {

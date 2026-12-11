@@ -1,6 +1,7 @@
 {
   "framework": null,
   "outputDirectory": "public",
+  "regions": ["gru1"],
   "rewrites": [
     { "source": "/api/(.*)", "destination": "/api" },
     { "source": "/oauth2callback", "destination": "/api" },

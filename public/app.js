@@ -6,6 +6,7 @@ const state = {
   config: null, aba: 'agenda', data: hoje(), diaVisto: hoje(),
   caixaData: hoje(), caixaModo: 'dia',
   servicos: [], produtos: [], barbeiros: [], recepcionistas: [],
+  clientes: [], clientesCarregados: false,
 };
 
 const FORMAS_PAG = [
@@ -125,7 +126,10 @@ function irPara(aba) {
   document.querySelectorAll('#abas button').forEach((b) => b.classList.toggle('ativa', b.dataset.aba === aba));
   render();
 }
+let renderSeq = 0;
 async function render() {
+  const seq = ++renderSeq;
+  app.classList.add('carregando');
   try {
     if (state.aba === 'agenda') await telaAgenda();
     else if (state.aba === 'caixa') await telaCaixa();
@@ -134,7 +138,9 @@ async function render() {
     else if (state.aba === 'clientes') await telaClientes();
     else await telaComissoes();
   } catch (e) {
-    if (e.message !== 'Faça login.') app.replaceChildren(h('div', { class: 'vazio' }, e.message));
+    if (seq === renderSeq && e.message !== 'Faça login.') app.replaceChildren(h('div', { class: 'vazio' }, e.message));
+  } finally {
+    if (seq === renderSeq) app.classList.remove('carregando');
   }
 }
 
@@ -165,10 +171,18 @@ function telaLogin() {
 
 // ───────── agenda ─────────
 async function telaAgenda() {
-  const ag = await api('GET', `/api/agenda?data=${state.data}`);
+  const [ag, servs] = await Promise.all([
+    api('GET', `/api/agenda?data=${state.data}`),
+    state.servicos.length ? Promise.resolve(null) : api('GET', '/api/servicos'),
+  ]);
   state.barbeiros = ag.barbeiros;
   if (ag.config_agenda) state.config.dias = ag.config_agenda.dias;
-  if (!state.servicos.length) state.servicos = await api('GET', '/api/servicos');
+  if (servs) state.servicos = servs;
+  // Pré-carrega a lista de clientes em segundo plano para abrir o modal de agendamento na hora
+  if (!state.clientesCarregados) {
+    state.clientesCarregados = true;
+    api('GET', '/api/clientes').then((r) => { state.clientes = r; }).catch(() => { state.clientesCarregados = false; });
+  }
 
   const cfg = ag.config_agenda;
   const seloAgenda = cfg
@@ -269,9 +283,9 @@ async function modalAgendamento(ag, existente, novo) {
   const sel = new Map(); // servico_id -> preço em centavos
   if (edicao) existente.itens.forEach((i) => i.servico_id && sel.set(i.servico_id, i.preco));
 
-  let listaClientes = [];
-  if (!edicao) {
-    try { listaClientes = await api('GET', '/api/clientes'); } catch { listaClientes = []; }
+  let listaClientes = state.clientes || [];
+  if (!edicao && !state.clientesCarregados) {
+    try { listaClientes = await api('GET', '/api/clientes'); state.clientes = listaClientes; state.clientesCarregados = true; } catch { listaClientes = []; }
   }
 
   const nome = h('input', { required: true, maxlength: 100, value: edicao ? existente.cliente_nome : '', autocomplete: 'off' });
@@ -462,9 +476,14 @@ async function modalAgendamento(ag, existente, novo) {
     };
   };
 
+  const btnSalvar = h('button', { class: 'btn', type: 'submit' }, edicao ? 'Salvar' : 'Agendar');
+
   const salvar = async (extra = {}) => {
     const corpo = montarCorpo();
     if (!corpo) return;
+    btnSalvar.disabled = true;
+    const rotuloOrig = btnSalvar.textContent;
+    btnSalvar.textContent = 'Salvando…';
     try {
       if (edicao) {
         await api('PUT', `/api/agendamentos/${existente.id}`, { ...corpo, ...extra });
@@ -472,6 +491,7 @@ async function modalAgendamento(ag, existente, novo) {
         if (corpo._novoCliente) {
           const criado = await api('POST', '/api/clientes', corpo._novoCliente);
           corpo.cliente_id = criado.id;
+          state.clientes = [...(state.clientes || []), criado].sort((a, b) => a.nome.localeCompare(b.nome));
           delete corpo._novoCliente;
         }
         await api('POST', '/api/agendamentos', { ...corpo, ...extra });
@@ -480,7 +500,11 @@ async function modalAgendamento(ag, existente, novo) {
       if (corpo.data !== state.data) state.data = corpo.data;
       aviso(edicao ? 'Atendimento atualizado.' : `Atendimento agendado para ${dataCurta(corpo.data)} às ${corpo.horario}.`);
       render();
-    } catch (e) { erro.textContent = e.message; }
+    } catch (e) {
+      erro.textContent = e.message;
+      btnSalvar.disabled = false;
+      btnSalvar.textContent = rotuloOrig;
+    }
   };
 
   const abrirConclusao = () => {
@@ -509,7 +533,7 @@ async function modalAgendamento(ag, existente, novo) {
     edicao && existente.status !== 'concluido' && h('button', { class: 'btn sec', type: 'button', onclick: abrirConclusao }, 'Concluir atendimento'),
     edicao && existente.status === 'concluido' && h('button', { class: 'btn sec', type: 'button', onclick: abrirConclusao }, 'Pagamento / Produtos'),
     edicao && existente.status === 'concluido' && h('button', { class: 'btn sec', type: 'button', onclick: () => salvar({ status: 'agendado' }) }, 'Reabrir'),
-    h('button', { class: 'btn', type: 'submit' }, edicao ? 'Salvar' : 'Agendar')
+    btnSalvar
   );
 
   const form = h('form', { onsubmit: (e) => { e.preventDefault(); salvar(); }, novalidate: true },

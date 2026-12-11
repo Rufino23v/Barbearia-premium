@@ -294,6 +294,9 @@ tr.clicavel:hover td { background: var(--superficie-2); }
   border-color: #5a2a22; background: var(--superficie-2); color: var(--erro);
   text-decoration: line-through; opacity: .75;
 }
+.divisao-linha { display: grid; grid-template-columns: 1fr 140px auto; gap: 8px; align-items: center; }
+.pag-div-resumo { display: flex; flex-wrap: wrap; gap: 4px; }
+.pag-div-resumo .tag-pag { margin-left: 0; }
 
 @media (max-width: 760px) {
   .topo-in { flex-wrap: wrap; gap: 0; padding: 0 12px; }

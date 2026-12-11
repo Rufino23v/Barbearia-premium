@@ -15,8 +15,14 @@ const FORMAS_PAG = [
   ['pix', 'Pix'],
   ['dinheiro', 'Dinheiro'],
 ];
-const NOME_FORMA = Object.fromEntries(FORMAS_PAG);
+const NOME_FORMA = { ...Object.fromEntries(FORMAS_PAG), dividido: 'Dividido' };
 const nomeForma = (f) => NOME_FORMA[f] || 'Não informado';
+function textoPagamentos(s) {
+  if (s && Array.isArray(s.pagamentos) && s.pagamentos.length) {
+    return s.pagamentos.map((p) => `${nomeForma(p.forma)} ${brl(p.valor)}`).join(' + ');
+  }
+  return nomeForma(s?.forma_pagamento);
+}
 function precoNaData(s, dataStr) {
   const diasAlto = (state.config && state.config.dias_preco_alto) || [4, 5, 6];
   if (s.preco_qui_sab != null && dataStr && diasAlto.includes(diaSemana(dataStr))) return s.preco_qui_sab;
@@ -197,7 +203,10 @@ async function telaAgenda() {
   });
   const topo = h('div', { class: 'cabeca' },
     h('div', {},
-      h('div', { style: 'display:flex;align-items:center;gap:10px;flex-wrap:wrap' }, h('h1', {}, 'Agenda'), seloAgenda),
+      h('div', { style: 'display:flex;align-items:center;gap:10px;flex-wrap:wrap' },
+        h('h1', {}, 'Agenda'),
+        seloAgenda,
+        ag.dia_liberado_avulso ? h('span', { class: 'selo ok' }, 'Dia liberado avulso') : null),
       h('p', { class: 'dia-extenso' }, extenso(state.data))
     ),
     h('div', { class: 'nav-dia' },
@@ -205,13 +214,31 @@ async function telaAgenda() {
       inputData,
       h('button', { class: 'btn sec', 'aria-label': 'Próximo dia', onclick: () => { state.data = proximoDiaUtil(state.data, 1); render(); } }, '›'),
       h('button', { class: 'btn sec', onclick: () => { state.data = hoje(); render(); } }, 'Hoje'),
+      ag.dia_liberado_avulso
+        ? h('button', { class: 'btn perigo', onclick: async () => {
+            try { await api('PUT', '/api/agenda/liberar-dia', { data: state.data, liberar: false }); aviso(`Dia ${dataCurta(state.data)} voltou ao bloqueio padrão.`); render(); }
+            catch (e) { aviso(e.message, true); }
+          } }, 'Bloquear este dia')
+        : null,
       ag.atende && cfg ? h('button', { class: 'btn sec', onclick: () => modalHorariosGeral(ag) }, 'Bloquear / liberar horários') : null,
       cfg ? h('button', { class: 'btn sec', onclick: () => modalConfigAgenda(cfg) }, 'Configurar agenda') : null
     )
   );
 
   if (!ag.atende) {
-    app.replaceChildren(topo, h('div', { class: 'vazio' }, 'A barbearia não atende neste dia. Escolha outra data ou ajuste em "Configurar agenda".'));
+    app.replaceChildren(topo, h('div', { class: 'vazio' },
+      'A barbearia não atende neste dia. Você pode liberar somente este dia sem alterar o bloqueio dos demais dias.',
+      h('div', { style: 'margin-top:14px;display:flex;gap:8px;justify-content:center;flex-wrap:wrap' },
+        h('button', {
+          class: 'btn',
+          onclick: async () => {
+            try {
+              await api('PUT', '/api/agenda/liberar-dia', { data: state.data, liberar: true });
+              aviso(`Horários de ${dataCurta(state.data)} liberados sem alterar os demais dias.`);
+              render();
+            } catch (e) { aviso(e.message, true); }
+          },
+        }, `Liberar horários de ${dataCurta(state.data)}`))));
     return;
   }
   if (!ag.barbeiros.length) {
@@ -517,7 +544,11 @@ async function modalAgendamento(ag, existente, novo) {
     ? h('div', { class: 'prod-add-box', style: 'margin-bottom:14px' },
         h('div', { style: 'display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px' },
           h('strong', {}, 'Atendimento concluído'),
-          h('span', { class: 'selo ok' }, `Pagamento: ${nomeForma(existente.forma_pagamento)}`)),
+          h('span', { class: 'selo ok' }, `Pagamento: ${textoPagamentos(existente)}`)),
+        (existente.desconto > 0 || existente.gorjeta > 0)
+          ? h('div', { style: 'margin-top:6px;font-size:13px;color:var(--ouro-claro)' },
+              [existente.desconto > 0 ? `Desconto: -${brl(existente.desconto)}` : null, existente.gorjeta > 0 ? `Gorjeta: +${brl(existente.gorjeta)}` : null].filter(Boolean).join(' · '))
+          : null,
         existente.produtos && existente.produtos.length
           ? h('div', { style: 'margin-top:8px;font-size:13px;color:var(--suave)' },
               'Produtos: ' + existente.produtos.map((p) => `${p.quantidade}× ${p.nome} (${brl(p.total)} · ${nomeForma(p.forma_pagamento)})`).join(', '))
@@ -565,7 +596,13 @@ async function modalConcluirAtendimento(ag, existente, corpo) {
   if (!state.produtos.length) state.produtos = await api('GET', '/api/produtos');
   if (!state.recepcionistas.length) state.recepcionistas = await api('GET', '/api/recepcionistas');
 
-  let formaSel = existente.forma_pagamento || '';
+  const temDivisao = Array.isArray(existente.pagamentos) && existente.pagamentos.length > 1;
+  let dividir = temDivisao;
+  let formaSel = !temDivisao && existente.forma_pagamento && existente.forma_pagamento !== 'dividido' ? existente.forma_pagamento : '';
+  const parcelas = temDivisao
+    ? existente.pagamentos.map((p) => ({ forma: p.forma, valor: p.valor }))
+    : [{ forma: 'pix', valor: 0 }, { forma: 'dinheiro', valor: 0 }];
+
   const itensProd = (existente.produtos || []).map((p) => ({
     produto_id: p.produto_id,
     nome: p.nome,
@@ -577,34 +614,149 @@ async function modalConcluirAtendimento(ag, existente, corpo) {
     forma_pagamento: p.forma_pagamento,
   }));
 
-  const totalServ = corpo.itens.reduce((s, i) => s + i.preco, 0);
+  const totalServBruto = corpo.itens.reduce((s, i) => s + i.preco, 0);
   const pctServ = (ag.comissao_por_barbeiro && ag.comissao_por_barbeiro[String(corpo.barbeiro_id)]) || 40;
   const pctProd = (state.config && state.config.comissao_produto_percent) || 20;
+
+  const inputDesconto = h('input', {
+    inputmode: 'decimal', placeholder: '0,00',
+    value: existente.desconto ? reais(existente.desconto) : '',
+    'aria-label': 'Desconto do estabelecimento em reais',
+  });
+  const inputGorjeta = h('input', {
+    inputmode: 'decimal', placeholder: '0,00',
+    value: existente.gorjeta ? reais(existente.gorjeta) : '',
+    'aria-label': 'Gorjeta em reais',
+  });
+
+  const lerCentavosOpcional = (el) => {
+    const raw = (el.value || '').trim();
+    if (!raw) return 0;
+    const v = lerReais(raw);
+    return Number.isFinite(v) && v >= 0 ? v : NaN;
+  };
+  const descontoAtual = () => lerCentavosOpcional(inputDesconto);
+  const gorjetaAtual = () => lerCentavosOpcional(inputGorjeta);
+  const totalAtendimentoLiq = () => {
+    const d = descontoAtual();
+    const g = gorjetaAtual();
+    const liq = Math.max(0, totalServBruto - (Number.isFinite(d) ? d : 0));
+    return liq + (Number.isFinite(g) ? g : 0);
+  };
 
   const erro = h('p', { class: 'erro-form' });
   const totalEl = h('div', { class: 't' });
   const subEl = h('small', {});
+  const pagArea = h('div', {});
+  const statusDivisao = h('p', { class: 'nota', style: 'margin:8px 0 0' });
 
-  const formasWrap = h('div', { class: 'formas-grid' });
-  const pintarFormas = () => {
-    formasWrap.replaceChildren(...FORMAS_PAG.map(([val, label]) =>
-      h('button', {
-        type: 'button',
-        class: 'forma-btn' + (formaSel === val ? ' sel' : ''),
-        onclick: () => { formaSel = val; pintarFormas(); },
-      }, label)
-    ));
+  const atualizarStatusDivisao = () => {
+    if (!dividir) return;
+    const alvo = totalAtendimentoLiq();
+    const soma = parcelas.reduce((s, p) => s + (Number.isFinite(p.valor) ? p.valor : 0), 0);
+    const diff = alvo - soma;
+    if (diff === 0) {
+      statusDivisao.style.color = 'var(--ok)';
+      statusDivisao.textContent = `✓ Divisão fechada: ${brl(soma)} de ${brl(alvo)}.`;
+    } else if (diff > 0) {
+      statusDivisao.style.color = 'var(--ouro-claro)';
+      statusDivisao.textContent = `Informado: ${brl(soma)} · Falta distribuir ${brl(diff)} (total ${brl(alvo)}).`;
+    } else {
+      statusDivisao.style.color = 'var(--erro)';
+      statusDivisao.textContent = `Informado: ${brl(soma)} · Passou ${brl(-diff)} do total (${brl(alvo)}).`;
+    }
   };
-  pintarFormas();
+
+  const pintarPagamento = () => {
+    const abasPag = h('div', { class: 'troca-modo', style: 'margin-bottom:10px' },
+      h('button', { type: 'button', class: !dividir ? 'ativa' : '', onclick: () => { dividir = false; erro.textContent = ''; pintarPagamento(); } }, 'Forma única'),
+      h('button', {
+        type: 'button', class: dividir ? 'ativa' : '',
+        onclick: () => {
+          dividir = true;
+          erro.textContent = '';
+          const alvo = totalAtendimentoLiq();
+          if (parcelas.every((p) => !p.valor)) {
+            const metade = Math.floor(alvo / 2);
+            parcelas[0].valor = metade;
+            if (parcelas[1]) parcelas[1].valor = alvo - metade;
+          }
+          pintarPagamento();
+        },
+      }, 'Dividir pagamento')
+    );
+
+    if (!dividir) {
+      const formasWrap = h('div', { class: 'formas-grid' }, FORMAS_PAG.map(([val, label]) =>
+        h('button', {
+          type: 'button',
+          class: 'forma-btn' + (formaSel === val ? ' sel' : ''),
+          onclick: () => { formaSel = val; pintarPagamento(); },
+        }, label)
+      ));
+      pagArea.replaceChildren(abasPag, formasWrap);
+    } else {
+      const linhas = parcelas.map((p, idx) => {
+        const selF = h('select', {
+          class: 'entrada', style: 'margin:0',
+          onchange: (e) => { p.forma = e.target.value; },
+        }, FORMAS_PAG.map(([v, l]) => h('option', { value: v, selected: p.forma === v }, l)));
+        const inpV = h('input', {
+          class: 'entrada', style: 'margin:0', inputmode: 'decimal', placeholder: '0,00',
+          value: p.valor ? reais(p.valor) : '',
+          'aria-label': `Valor da forma ${idx + 1}`,
+          oninput: (e) => {
+            const raw = e.target.value.trim();
+            p.valor = raw ? lerReais(raw) : 0;
+            atualizarStatusDivisao();
+          },
+        });
+        return h('div', { class: 'divisao-linha' },
+          selF,
+          inpV,
+          parcelas.length > 2
+            ? h('button', { type: 'button', class: 'btn perigo mini', onclick: () => { parcelas.splice(idx, 1); pintarPagamento(); } }, '×')
+            : null
+        );
+      });
+      const btnAddForma = h('button', {
+        type: 'button', class: 'btn sec mini',
+        onclick: () => {
+          const alvo = totalAtendimentoLiq();
+          const soma = parcelas.reduce((s, p) => s + (Number.isFinite(p.valor) ? p.valor : 0), 0);
+          const usadas = new Set(parcelas.map((p) => p.forma));
+          const prox = (FORMAS_PAG.find(([v]) => !usadas.has(v)) || FORMAS_PAG[0])[0];
+          parcelas.push({ forma: prox, valor: Math.max(0, alvo - soma) });
+          pintarPagamento();
+        },
+      }, '+ Adicionar forma');
+      atualizarStatusDivisao();
+      pagArea.replaceChildren(abasPag, h('div', { style: 'display:grid;gap:8px;margin-bottom:8px' }, linhas), btnAddForma, statusDivisao);
+    }
+  };
 
   const listaProdEl = h('div', {});
   const atualizarTotais = () => {
+    const desc = descontoAtual();
+    const gorj = gorjetaAtual();
+    const dVal = Number.isFinite(desc) ? Math.min(totalServBruto, desc) : 0;
+    const gVal = Number.isFinite(gorj) ? gorj : 0;
+    const servLiq = Math.max(0, totalServBruto - dVal);
     const tProd = itensProd.reduce((s, p) => s + p.preco_unit * p.quantidade, 0);
-    const comS = Math.round((totalServ * pctServ) / 100);
+    const comS = Math.round((servLiq * pctServ) / 100);
     const comP = Math.round((tProd * pctProd) / 100);
-    totalEl.textContent = brl(totalServ + tProd);
-    subEl.textContent = `Serviços ${brl(totalServ)} (com. ${brl(comS)})` + (tProd ? ` + Produtos ${brl(tProd)} (com. ${brl(comP)})` : '');
+    totalEl.textContent = brl(servLiq + gVal + tProd);
+    const partes = [`Serviços ${brl(servLiq)} (com. ${brl(comS)})`];
+    if (dVal > 0) partes.push(`Desc. -${brl(dVal)}`);
+    if (gVal > 0) partes.push(`Gorjeta +${brl(gVal)}`);
+    if (tProd > 0) partes.push(`Produtos ${brl(tProd)} (com. ${brl(comP)})`);
+    subEl.textContent = partes.join(' · ');
+    atualizarStatusDivisao();
   };
+
+  inputDesconto.addEventListener('input', atualizarTotais);
+  inputGorjeta.addEventListener('input', atualizarTotais);
+  pintarPagamento();
 
   const pintarListaProd = () => {
     if (!itensProd.length) {
@@ -674,19 +826,46 @@ async function modalConcluirAtendimento(ag, existente, corpo) {
     onsubmit: async (e) => {
       e.preventDefault();
       erro.textContent = '';
-      if (!formaSel) { erro.textContent = 'Selecione a forma de pagamento.'; return; }
+      const desc = descontoAtual();
+      const gorj = gorjetaAtual();
+      if (!Number.isFinite(desc) || desc < 0) { erro.textContent = 'Informe um desconto válido.'; return inputDesconto.focus(); }
+      if (desc > totalServBruto) { erro.textContent = `O desconto não pode passar do valor dos serviços (${brl(totalServBruto)}).`; return inputDesconto.focus(); }
+      if (!Number.isFinite(gorj) || gorj < 0) { erro.textContent = 'Informe uma gorjeta válida.'; return inputGorjeta.focus(); }
+
+      let payloadPag = {};
+      let formaPadraoProd = formaSel;
+      if (dividir) {
+        const validas = parcelas.filter((p) => Number.isFinite(p.valor) && p.valor > 0);
+        if (validas.length < 2) { erro.textContent = 'Na divisão de pagamento, informe valores em pelo menos 2 formas.'; return; }
+        const alvo = Math.max(0, totalServBruto - desc) + gorj;
+        const soma = validas.reduce((s, p) => s + p.valor, 0);
+        if (alvo > 0 && soma !== alvo) {
+          erro.textContent = `A soma das formas (${brl(soma)}) precisa bater com o total do atendimento (${brl(alvo)}).`;
+          return;
+        }
+        payloadPag = { pagamentos: validas, forma_pagamento: 'dividido' };
+        formaPadraoProd = validas[0].forma;
+      } else {
+        if (!formaSel) { erro.textContent = 'Selecione a forma de pagamento.'; return; }
+        payloadPag = { forma_pagamento: formaSel, pagamentos: null };
+      }
+
       confirmar.disabled = true;
+      const rotuloOrig = confirmar.textContent;
+      confirmar.textContent = 'Salvando…';
       try {
         await api('PUT', `/api/agendamentos/${existente.id}`, {
           ...corpo,
           status: 'concluido',
-          forma_pagamento: formaSel,
+          desconto: desc,
+          gorjeta: gorj,
+          ...payloadPag,
           produtos: itensProd.map((p) => ({
             produto_id: p.produto_id,
             quantidade: p.quantidade,
             vendedor_tipo: p.vendedor_tipo,
             vendedor_id: p.vendedor_id,
-            forma_pagamento: p.forma_pagamento || formaSel,
+            forma_pagamento: p.forma_pagamento || formaPadraoProd,
           })),
         });
         fecharModal();
@@ -695,15 +874,19 @@ async function modalConcluirAtendimento(ag, existente, corpo) {
       } catch (err) {
         erro.textContent = err.message;
         confirmar.disabled = false;
+        confirmar.textContent = rotuloOrig;
       }
     },
   },
     h('h2', { id: 'modal-titulo' }, 'Concluir atendimento'),
-    h('p', { class: 'modal-sub' }, `${corpo.cliente_nome} · ${dataCurta(corpo.data)} às ${corpo.horario} · Serviços: ${brl(totalServ)}`),
-    h('p', { style: 'font-size:13px;color:var(--suave);font-weight:600;margin:0 0 8px' }, 'Forma de pagamento dos serviços'),
-    formasWrap,
+    h('p', { class: 'modal-sub' }, `${corpo.cliente_nome} · ${dataCurta(corpo.data)} às ${corpo.horario} · Serviços: ${brl(totalServBruto)}`),
+    h('div', { class: 'linha-campos' },
+      h('label', { class: 'campo' }, 'Desconto do estabelecimento (R$)', inputDesconto),
+      h('label', { class: 'campo' }, 'Gorjeta (R$, opcional)', inputGorjeta)),
+    h('p', { style: 'font-size:13px;color:var(--suave);font-weight:600;margin:0 0 8px' }, 'Pagamento do atendimento'),
+    pagArea,
     state.produtos.length
-      ? h('div', { class: 'prod-add-box' },
+      ? h('div', { class: 'prod-add-box', style: 'margin-top:14px' },
           h('h3', { style: 'font-size:18px;color:var(--ouro-claro);margin-bottom:10px' }, 'Produtos adquiridos (opcional)'),
           h('div', { class: 'linha-campos' },
             h('label', { class: 'campo' }, 'Produto', selProd),
@@ -808,6 +991,8 @@ async function telaCaixa() {
     h('div', { class: 'total destaque' }, h('span', {}, 'Total do dia'), h('strong', {}, brl(rel.total_dia))),
     h('div', { class: 'total' }, h('span', {}, `Serviços (${rel.servicos_prestados.length})`), h('strong', {}, brl(rel.total_servicos))),
     h('div', { class: 'total' }, h('span', {}, `Produtos (${rel.produtos_adquiridos.reduce((s, p) => s + p.quantidade, 0)})`), h('strong', {}, brl(rel.total_produtos))),
+    h('div', { class: 'total' }, h('span', {}, 'Descontos concedidos'), h('strong', {}, brl(rel.total_descontos || 0))),
+    h('div', { class: 'total' }, h('span', {}, 'Gorjetas'), h('strong', {}, brl(rel.total_gorjetas || 0))),
     h('div', { class: 'total' }, h('span', {}, 'Comissões do dia'), h('strong', {}, brl(rel.total_comissoes)))
   );
 
@@ -837,12 +1022,17 @@ async function telaCaixa() {
             h('td', {}, s.cliente_nome),
             h('td', {}, s.barbeiro_nome),
             h('td', {}, s.itens.map((i) => i.nome).join(', ')),
-            h('td', {}, seletorPagamento(s.forma_pagamento, async (nova) => {
-              if (!nova) return;
-              try { await api('PUT', `/api/agendamentos/${s.agendamento_id}/pagamento`, { forma_pagamento: nova }); aviso('Pagamento atualizado.'); render(); }
-              catch (e) { aviso(e.message, true); }
-            })),
-            h('td', { class: 'num' }, brl(s.total)),
+            h('td', {}, s.pagamentos && s.pagamentos.length > 1
+              ? h('div', { class: 'pag-div-resumo' }, s.pagamentos.map((p) => h('span', { class: 'tag-pag' }, `${nomeForma(p.forma)} ${brl(p.valor)}`)))
+              : seletorPagamento(s.forma_pagamento, async (nova) => {
+                  if (!nova) return;
+                  try { await api('PUT', `/api/agendamentos/${s.agendamento_id}/pagamento`, { forma_pagamento: nova }); aviso('Pagamento atualizado.'); render(); }
+                  catch (e) { aviso(e.message, true); }
+                })),
+            h('td', { class: 'num' },
+              h('div', {}, brl(s.total)),
+              s.desconto > 0 ? h('small', { style: 'display:block;color:var(--erro);font-size:11px' }, `Desc. -${brl(s.desconto)}`) : null,
+              s.gorjeta > 0 ? h('small', { style: 'display:block;color:var(--ok);font-size:11px' }, `Gorjeta +${brl(s.gorjeta)}`) : null),
             h('td', { class: 'num ouro' }, `${brl(s.comissao)} (${s.comissao_percent}%)`)
           )))))
       : h('div', { class: 'vazio' }, 'Nenhum serviço concluído neste dia.')
@@ -892,7 +1082,9 @@ async function telaCaixa() {
               h('td', { class: 'num' }, brl(b.comissao_servicos)),
               h('td', { class: 'num' }, `${b.qtd_produtos} · ${brl(b.faturado_produtos)}`),
               h('td', { class: 'num' }, brl(b.comissao_produtos)),
-              h('td', { class: 'num ouro' }, brl(b.comissao_total))
+              h('td', { class: 'num ouro' },
+                brl(b.comissao_total),
+                b.gorjetas > 0 ? h('small', { style: 'display:block;color:var(--ok);font-size:11px;font-weight:500' }, `+ ${brl(b.gorjetas)} gorjeta`) : null)
             )),
             ...rel.comissoes_recepcionistas.map((r) => h('tr', {},
               h('td', {}, r.nome),

@@ -257,10 +257,12 @@ async function telaNovo() {
   let horario = null;
   let pedidoHorarios = 0;
   const fechadas = new Set(info.datas_fechadas || []);
+  const liberadas = new Set(info.datas_liberadas || []);
   const dataMin = info.data_minima || info.hoje;
-  const atende = (d) => info.dias.includes(diaSemana(d)) && !fechadas.has(d);
+  const atende = (d) => liberadas.has(d) || (info.dias.includes(diaSemana(d)) && !fechadas.has(d));
   const ultimoDia = somaDias(dataMin, info.dias_antecedencia);
-  let primeiro = dataMin;
+  const minInput = [...liberadas].some((d) => d >= info.hoje && d < dataMin) ? info.hoje : dataMin;
+  let primeiro = minInput;
   for (let i = 0; i < 60 && !atende(primeiro) && primeiro < ultimoDia; i++) primeiro = somaDias(primeiro, 1);
 
   const diasAlto = info.dias_preco_alto || [4, 5, 6];
@@ -270,7 +272,7 @@ async function telaNovo() {
   const qtdEl = h('small', {});
   const erro = h('p', { class: 'erro-form' });
   const temAPartir = () => info.servicos.some((s) => sel.has(s.id) && s.a_partir);
-  const data = h('input', { type: 'date', min: dataMin, max: ultimoDia, value: primeiro, required: true });
+  const data = h('input', { type: 'date', min: minInput, max: ultimoDia, value: primeiro, required: true });
 
   const precoEls = [];
   const atualizarSoma = () => {
@@ -323,12 +325,13 @@ async function telaNovo() {
     const n = ++pedidoHorarios; // ignora respostas atrasadas se a pessoa trocar rápido de dia
     if (!d) { diaTexto.textContent = ''; chips.replaceChildren(); return; }
     diaTexto.textContent = extenso(d);
-    if (d < dataMin || d > ultimoDia) {
-      chips.replaceChildren(h('p', { class: 'nota' }, `Escolha uma data entre ${dataCurta(dataMin)} e ${dataCurta(ultimoDia)}.`));
+    const diaLib = liberadas.has(d);
+    if ((diaLib ? d < info.hoje : d < dataMin) || d > ultimoDia) {
+      chips.replaceChildren(h('p', { class: 'nota' }, `Escolha uma data entre ${dataCurta(diaLib ? info.hoje : dataMin)} e ${dataCurta(ultimoDia)}.`));
       return;
     }
-    if (fechadas.has(d)) { chips.replaceChildren(h('p', { class: 'nota' }, 'A barbearia não abrirá nesta data. Escolha outro dia.')); return; }
-    if (!info.dias.includes(diaSemana(d))) { chips.replaceChildren(h('p', { class: 'nota' }, 'A barbearia não atende neste dia da semana (domingos e segundas fechados). Escolha outra data.')); return; }
+    if (!diaLib && fechadas.has(d)) { chips.replaceChildren(h('p', { class: 'nota' }, 'A barbearia não abrirá nesta data. Escolha outro dia.')); return; }
+    if (!diaLib && !info.dias.includes(diaSemana(d))) { chips.replaceChildren(h('p', { class: 'nota' }, 'A barbearia não atende neste dia da semana (domingos e segundas fechados). Escolha outra data.')); return; }
     chips.replaceChildren(h('p', { class: 'nota' }, 'Carregando horários…'));
     try {
       const r = await api('GET', `/api/publico/horarios?data=${d}${selB.value ? `&barbeiro_id=${selB.value}` : ''}`);

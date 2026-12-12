@@ -231,7 +231,7 @@ tr.clicavel:hover td { background: var(--superficie-2); }
 .x-mini { background: none; border: 0; color: var(--erro); font-weight: 700; padding: 0 2px; }
 
 /* ── Caixa, Pagamentos, Produtos e Faixas ── */
-.formas-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-bottom: 16px; }
+.formas-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(115px, 1fr)); gap: 8px; margin-bottom: 16px; }
 .forma-btn {
   background: var(--superficie-2); border: 1px solid var(--linha); border-radius: var(--raio);
   padding: 10px 8px; text-align: center; font-weight: 600; font-size: 14px; color: var(--suave);

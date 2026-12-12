@@ -14,6 +14,7 @@ const FORMAS_PAG = [
   ['credito', 'Crédito'],
   ['pix', 'Pix'],
   ['dinheiro', 'Dinheiro'],
+  ['link_pagamento', 'Link de pagamento'],
 ];
 const NOME_FORMA = { ...Object.fromEntries(FORMAS_PAG), dividido: 'Dividido' };
 const nomeForma = (f) => NOME_FORMA[f] || 'Não informado';
@@ -640,8 +641,9 @@ async function modalConcluirAtendimento(ag, existente, corpo) {
   const totalAtendimentoLiq = () => {
     const d = descontoAtual();
     const g = gorjetaAtual();
+    const tProd = itensProd.reduce((s, p) => s + p.preco_unit * p.quantidade, 0);
     const liq = Math.max(0, totalServBruto - (Number.isFinite(d) ? d : 0));
-    return liq + (Number.isFinite(g) ? g : 0);
+    return liq + (Number.isFinite(g) ? g : 0) + tProd;
   };
 
   const erro = h('p', { class: 'erro-form' });
@@ -837,10 +839,10 @@ async function modalConcluirAtendimento(ag, existente, corpo) {
       if (dividir) {
         const validas = parcelas.filter((p) => Number.isFinite(p.valor) && p.valor > 0);
         if (validas.length < 2) { erro.textContent = 'Na divisão de pagamento, informe valores em pelo menos 2 formas.'; return; }
-        const alvo = Math.max(0, totalServBruto - desc) + gorj;
+        const alvo = totalAtendimentoLiq();
         const soma = validas.reduce((s, p) => s + p.valor, 0);
         if (alvo > 0 && soma !== alvo) {
-          erro.textContent = `A soma das formas (${brl(soma)}) precisa bater com o total do atendimento (${brl(alvo)}).`;
+          erro.textContent = `A soma das formas (${brl(soma)}) precisa bater com o total do atendimento com serviços e produtos (${brl(alvo)}).`;
           return;
         }
         payloadPag = { pagamentos: validas, forma_pagamento: 'dividido' };

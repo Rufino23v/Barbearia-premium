@@ -285,9 +285,16 @@ async function telaAgenda() {
         a
           ? h('button', { class: 'card-ag' + (a.status === 'concluido' ? ' concluido' : ''), onclick: () => modalAgendamento(ag, a) },
               h('b', {}, a.cliente_nome),
-              h('small', {}, a.itens.map((i) => i.nome).join(', ')
-                + (a.status === 'concluido' && a.produtos && a.produtos.length ? ` + ${a.produtos.length} prod.` : '')
-                + (a.status !== 'concluido' && a.bebidas_agendadas && a.bebidas_agendadas.length ? ` + ${a.bebidas_agendadas.reduce((s, b) => s + b.quantidade, 0)} beb.` : '')),
+              h('small', {}, (() => {
+                const servTxt = a.itens.map((i) => i.nome).join(', ');
+                if (a.status === 'concluido') {
+                  if (servTxt) return servTxt + (a.produtos && a.produtos.length ? ` + ${a.produtos.length} prod.` : '');
+                  return (a.produtos || []).map((p) => `${p.quantidade}× ${p.nome}`).join(', ') || 'Atendimento';
+                }
+                const bebs = a.bebidas_agendadas || [];
+                if (servTxt) return servTxt + (bebs.length ? ` + ${bebs.reduce((s, b) => s + b.quantidade, 0)} beb.` : '');
+                return bebs.map((b) => `${b.quantidade}× ${b.nome}`).join(', ') || 'Bebidas';
+              })()),
               a.origem === 'cliente' ? h('small', { class: 'tag-online' }, 'Agendado pelo cliente') : null,
               h('div', { class: 'val' },
                 brl(a.total_geral != null ? a.total_geral : a.total),
@@ -523,7 +530,7 @@ async function modalAgendamento(ag, existente, novo) {
 
   const montarCorpo = () => {
     erro.textContent = '';
-    if (!sel.size) { erro.textContent = 'Selecione ao menos um serviço.'; return null; }
+    if (!sel.size && !selBebidas.size) { erro.textContent = 'Selecione ao menos um serviço ou uma bebida.'; return null; }
     if ([...sel.values()].some((v) => !Number.isFinite(v) || v < 0)) { erro.textContent = 'Confira o valor dos serviços "a partir de".'; return null; }
     const bebidasArr = [...selBebidas.entries()].map(([produto_id, quantidade]) => ({ produto_id, quantidade }));
     if (edicao) {
@@ -1114,7 +1121,7 @@ async function telaCaixa() {
             h('td', {}, s.horario),
             h('td', {}, s.cliente_nome),
             h('td', {}, s.barbeiro_nome),
-            h('td', {}, s.itens.map((i) => i.nome).join(', ')),
+            h('td', {}, s.itens.length ? s.itens.map((i) => i.nome).join(', ') : h('span', { class: 'nota' }, 'Apenas bebidas')),
             h('td', {}, s.pagamentos && s.pagamentos.length > 1
               ? h('div', { class: 'pag-div-resumo' }, s.pagamentos.map((p) => h('span', { class: 'tag-pag' }, `${nomeForma(p.forma)} ${brl(p.valor)}`)))
               : seletorPagamento(s.forma_pagamento, async (nova) => {

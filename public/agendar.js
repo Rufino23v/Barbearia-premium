@@ -254,6 +254,7 @@ async function telaNovo() {
   }
 
   const sel = new Set(); // ids dos serviços escolhidos — sem limite de quantidade
+  const selBebidas = new Map(); // produto_id -> quantidade
   let horario = null;
   let pedidoHorarios = 0;
   const fechadas = new Set(info.datas_fechadas || []);
@@ -280,9 +281,12 @@ async function telaNovo() {
     precoEls.forEach(({ s, el }) => {
       el.textContent = (s.a_partir ? 'a partir de ' : '') + brl(precoDoDia(s, dStr));
     });
-    const t = info.servicos.filter((s) => sel.has(s.id)).reduce((s, x) => s + precoDoDia(x, dStr), 0);
-    totalEl.textContent = (temAPartir() ? 'a partir de ' : '') + brl(t);
-    qtdEl.textContent = sel.size === 0 ? 'Nenhum serviço escolhido' : sel.size === 1 ? '1 serviço escolhido' : `${sel.size} serviços escolhidos`;
+    const tServ = info.servicos.filter((s) => sel.has(s.id)).reduce((s, x) => s + precoDoDia(x, dStr), 0);
+    const tBeb = (info.bebidas || []).reduce((s, b) => s + (selBebidas.get(b.id) || 0) * b.preco, 0);
+    const qtdBeb = [...selBebidas.values()].reduce((s, q) => s + q, 0);
+    totalEl.textContent = (temAPartir() ? 'a partir de ' : '') + brl(tServ + tBeb);
+    const txtServ = sel.size === 0 ? 'Nenhum serviço escolhido' : sel.size === 1 ? '1 serviço escolhido' : `${sel.size} serviços escolhidos`;
+    qtdEl.textContent = qtdBeb > 0 ? `${txtServ} · ${qtdBeb} ${qtdBeb === 1 ? 'bebida' : 'bebidas'}` : txtServ;
   };
 
   const grupos = [['procedimento', 'Procedimentos'], ['combo', 'Combos premium'], ['assinatura', 'Assinatura']];
@@ -309,6 +313,40 @@ async function telaNovo() {
       return linha;
     }));
   });
+
+  const listaBebidas = (info.bebidas && info.bebidas.length)
+    ? h('div', { class: 'grupo-servicos' },
+        h('h3', {}, 'Bebidas (opcional)'),
+        info.bebidas.map((b) => {
+          const cb = h('input', { type: 'checkbox', value: b.id });
+          const qtd = h('input', {
+            type: 'number', min: 1, max: 20, value: 1, class: 'ajuste', style: 'width:58px', 'aria-label': `Quantidade de ${b.nome}`,
+            onclick: (e) => e.stopPropagation(),
+            oninput: (e) => {
+              const q = Math.max(1, Math.min(20, Math.round(Number(e.target.value) || 1)));
+              if (cb.checked) { selBebidas.set(b.id, q); atualizarSoma(); }
+            },
+          });
+          const qtdWrap = h('span', { style: 'display:none;align-items:center;gap:4px' }, '×', qtd);
+          const linha = h('label', { class: 'opcao' }, cb,
+            h('span', { class: 'n' }, b.nome),
+            qtdWrap,
+            h('span', { class: 'p' }, brl(b.preco)));
+          cb.addEventListener('change', () => {
+            if (cb.checked) {
+              const q = Math.max(1, Math.min(20, Math.round(Number(qtd.value) || 1)));
+              selBebidas.set(b.id, q);
+              qtdWrap.style.display = 'inline-flex';
+            } else {
+              selBebidas.delete(b.id);
+              qtdWrap.style.display = 'none';
+            }
+            linha.classList.toggle('sel', cb.checked);
+            atualizarSoma();
+          });
+          return linha;
+        }))
+    : null;
 
   const selB = h('select', { onchange: carregarHorarios },
     h('option', { value: '' }, 'Sem preferência (qualquer barbeiro livre)'),
@@ -363,7 +401,9 @@ async function telaNovo() {
       confirmar.disabled = true;
       try {
         const a = await api('POST', '/api/cliente/agendamentos', {
-          servicos: [...sel], barbeiro_id: selB.value ? Number(selB.value) : null, data: data.value, horario, observacao: obs.value,
+          servicos: [...sel],
+          bebidas: [...selBebidas.entries()].map(([produto_id, quantidade]) => ({ produto_id, quantidade })),
+          barbeiro_id: selB.value ? Number(selB.value) : null, data: data.value, horario, observacao: obs.value,
         });
         aviso(`Agendado! ${dataCurta(a.data)} às ${a.horario} com ${a.barbeiro_nome}.`);
         telaArea();
@@ -378,7 +418,7 @@ async function telaNovo() {
     h('div', { class: 'cabeca' },
       h('div', {}, h('h1', {}, 'Novo agendamento'), h('p', { class: 'sub' }, 'Escolha quantos serviços quiser, o barbeiro, o dia e o horário.')),
       h('button', { class: 'btn sec', type: 'button', onclick: () => telaArea() }, 'Voltar')),
-    h('section', { class: 'passo' }, h('h2', {}, '1. Serviços'), listas),
+    h('section', { class: 'passo' }, h('h2', {}, '1. Serviços e bebidas'), listas, listaBebidas),
     h('section', { class: 'passo' }, h('h2', {}, '2. Barbeiro'), h('label', { class: 'campo' }, 'Com quem você quer ser atendido?', selB)),
     h('section', { class: 'passo' },
       h('h2', {}, '3. Dia e horário'),

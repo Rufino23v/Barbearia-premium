@@ -178,13 +178,15 @@ function telaLogin() {
 
 // ───────── agenda ─────────
 async function telaAgenda() {
-  const [ag, servs] = await Promise.all([
+  const [ag, servs, prods] = await Promise.all([
     api('GET', `/api/agenda?data=${state.data}`),
     state.servicos.length ? Promise.resolve(null) : api('GET', '/api/servicos'),
+    state.produtos.length ? Promise.resolve(null) : api('GET', '/api/produtos'),
   ]);
   state.barbeiros = ag.barbeiros;
   if (ag.config_agenda) state.config.dias = ag.config_agenda.dias;
   if (servs) state.servicos = servs;
+  if (prods) state.produtos = prods;
   // Pré-carrega a lista de clientes em segundo plano para abrir o modal de agendamento na hora
   if (!state.clientesCarregados) {
     state.clientesCarregados = true;
@@ -283,7 +285,9 @@ async function telaAgenda() {
         a
           ? h('button', { class: 'card-ag' + (a.status === 'concluido' ? ' concluido' : ''), onclick: () => modalAgendamento(ag, a) },
               h('b', {}, a.cliente_nome),
-              h('small', {}, a.itens.map((i) => i.nome).join(', ') + (a.produtos && a.produtos.length ? ` + ${a.produtos.length} prod.` : '')),
+              h('small', {}, a.itens.map((i) => i.nome).join(', ')
+                + (a.status === 'concluido' && a.produtos && a.produtos.length ? ` + ${a.produtos.length} prod.` : '')
+                + (a.status !== 'concluido' && a.bebidas_agendadas && a.bebidas_agendadas.length ? ` + ${a.bebidas_agendadas.reduce((s, b) => s + b.quantidade, 0)} beb.` : '')),
               a.origem === 'cliente' ? h('small', { class: 'tag-online' }, 'Agendado pelo cliente') : null,
               h('div', { class: 'val' },
                 brl(a.total_geral != null ? a.total_geral : a.total),
@@ -309,7 +313,15 @@ async function telaAgenda() {
 async function modalAgendamento(ag, existente, novo) {
   const edicao = !!existente;
   const sel = new Map(); // servico_id -> preço em centavos
-  if (edicao) existente.itens.forEach((i) => i.servico_id && sel.set(i.servico_id, i.preco));
+  const selBebidas = new Map(); // produto_id -> quantidade
+  if (edicao) {
+    existente.itens.forEach((i) => i.servico_id && sel.set(i.servico_id, i.preco));
+    (existente.bebidas_agendadas || []).forEach((b) => b.produto_id && selBebidas.set(b.produto_id, b.quantidade || 1));
+  }
+  if (!state.produtos.length) {
+    try { state.produtos = await api('GET', '/api/produtos'); } catch { /* ok */ }
+  }
+  const bebidasDisp = state.produtos.filter((p) => p.categoria === 'bebida');
 
   let listaClientes = state.clientes || [];
   if (!edicao && !state.clientesCarregados) {
@@ -349,10 +361,11 @@ async function modalAgendamento(ag, existente, novo) {
   };
 
   const atualizarSoma = () => {
-    const t = [...sel.values()].reduce((s, v) => s + (Number.isFinite(v) ? v : 0), 0);
+    const tServ = [...sel.values()].reduce((s, v) => s + (Number.isFinite(v) ? v : 0), 0);
+    const tBeb = bebidasDisp.reduce((s, b) => s + (selBebidas.get(b.id) || 0) * b.preco, 0);
     const pct = pctDoBarbeiro();
-    totalEl.textContent = brl(t);
-    comEl.textContent = `Barbeiro recebe ${brl(Math.round((t * pct) / 100))} (${pct}%)`;
+    totalEl.textContent = brl(tServ + tBeb);
+    comEl.textContent = `Barbeiro recebe ${brl(Math.round((tServ * pct) / 100))} (${pct}% sobre serviços)` + (tBeb > 0 ? ` · Bebidas ${brl(tBeb)} (sem com.)` : '');
   };
 
   selB.addEventListener('change', () => {
@@ -467,6 +480,41 @@ async function modalAgendamento(ag, existente, novo) {
     }));
   });
 
+  const listaBebidas = bebidasDisp.length
+    ? h('div', { class: 'grupo-servicos' },
+        h('h3', {}, 'Bebidas (opcional · sem comissão)'),
+        bebidasDisp.map((b) => {
+          const marcada = selBebidas.has(b.id);
+          const cb = h('input', { type: 'checkbox', checked: marcada });
+          const qtd = h('input', {
+            type: 'number', min: 1, max: 20, value: selBebidas.get(b.id) || 1, class: 'ajuste', style: 'width:58px', 'aria-label': `Quantidade de ${b.nome}`,
+            onclick: (e) => e.stopPropagation(),
+            oninput: (e) => {
+              const q = Math.max(1, Math.min(20, Math.round(Number(e.target.value) || 1)));
+              if (cb.checked) { selBebidas.set(b.id, q); atualizarSoma(); }
+            },
+          });
+          const qtdWrap = h('span', { style: `display:${marcada ? 'inline-flex' : 'none'};align-items:center;gap:4px` }, '×', qtd);
+          const linha = h('label', { class: 'opcao' + (marcada ? ' sel' : '') }, cb,
+            h('span', { class: 'n' }, b.nome),
+            qtdWrap,
+            h('span', { class: 'p' }, brl(b.preco)));
+          cb.addEventListener('change', () => {
+            if (cb.checked) {
+              const q = Math.max(1, Math.min(20, Math.round(Number(qtd.value) || 1)));
+              selBebidas.set(b.id, q);
+              qtdWrap.style.display = 'inline-flex';
+            } else {
+              selBebidas.delete(b.id);
+              qtdWrap.style.display = 'none';
+            }
+            linha.classList.toggle('sel', cb.checked);
+            atualizarSoma();
+          });
+          return linha;
+        }))
+    : null;
+
   data.addEventListener('change', () => {
     pintores.forEach((fn) => fn());
     atualizarSubHorario();
@@ -477,12 +525,14 @@ async function modalAgendamento(ag, existente, novo) {
     erro.textContent = '';
     if (!sel.size) { erro.textContent = 'Selecione ao menos um serviço.'; return null; }
     if ([...sel.values()].some((v) => !Number.isFinite(v) || v < 0)) { erro.textContent = 'Confira o valor dos serviços "a partir de".'; return null; }
+    const bebidasArr = [...selBebidas.entries()].map(([produto_id, quantidade]) => ({ produto_id, quantidade }));
     if (edicao) {
       if (!nome.value.trim()) { erro.textContent = 'Informe o nome do cliente.'; nome.focus(); return null; }
       return {
         barbeiro_id: Number(selB.value), data: data.value, horario: selH.value,
         cliente_nome: nome.value, cliente_telefone: tel.value, observacao: obs.value,
         itens: [...sel].map(([servico_id, preco]) => ({ servico_id, preco })),
+        bebidas: bebidasArr,
       };
     }
     if (modoCliente === 'cadastrado') {
@@ -491,6 +541,7 @@ async function modalAgendamento(ag, existente, novo) {
         barbeiro_id: Number(selB.value), data: data.value, horario: selH.value,
         cliente_id: clienteSel.id, cliente_nome: clienteSel.nome, cliente_telefone: clienteSel.telefone, observacao: obs.value,
         itens: [...sel].map(([servico_id, preco]) => ({ servico_id, preco })),
+        bebidas: bebidasArr,
       };
     }
     if (!nome.value.trim()) { erro.textContent = 'Informe o nome do novo cliente.'; nome.focus(); return null; }
@@ -501,6 +552,7 @@ async function modalAgendamento(ag, existente, novo) {
       _novoCliente: { nome: nome.value.trim(), telefone: tel.value, data_nascimento: nasc.value },
       observacao: obs.value,
       itens: [...sel].map(([servico_id, preco]) => ({ servico_id, preco })),
+      bebidas: bebidasArr,
     };
   };
 
@@ -581,8 +633,9 @@ async function modalAgendamento(ag, existente, novo) {
       h('label', { class: 'campo' }, 'Barbeiro', selB),
       h('label', { class: 'campo' }, 'Horário de início', selH)),
     edicao && h('label', { class: 'campo' }, 'Data', data),
-    h('p', { class: 'modal-sub', style: 'margin-bottom:8px' }, 'Serviços (produtos são adicionados apenas na conclusão)'),
+    h('p', { class: 'modal-sub', style: 'margin-bottom:8px' }, 'Serviços e bebidas (demais produtos são adicionados na conclusão)'),
     listas,
+    listaBebidas,
     h('label', { class: 'campo' }, 'Observação (opcional)', obs),
     erro,
     h('div', { class: 'soma' }, h('div', {}, totalEl, comEl), botoes)
@@ -604,17 +657,45 @@ async function modalConcluirAtendimento(ag, existente, corpo) {
     ? existente.pagamentos.map((p) => ({ forma: p.forma, valor: p.valor }))
     : [{ forma: 'pix', valor: 0 }, { forma: 'dinheiro', valor: 0 }];
 
-  const itensProd = (existente.produtos || []).map((p) => ({
-    produto_id: p.produto_id,
-    nome: p.nome,
-    preco_unit: p.preco_unit,
-    quantidade: p.quantidade,
-    comissionado: p.comissao_percent > 0,
-    vendedor_tipo: p.vendedor_tipo,
-    vendedor_id: p.vendedor_id,
-    vendedor_nome: p.vendedor_nome,
-    forma_pagamento: p.forma_pagamento,
-  }));
+  const barbNomePadrao = ag.barbeiros.find((b) => b.id === corpo.barbeiro_id)?.nome || 'Barbeiro';
+  const itensProd = existente.status === 'concluido'
+    ? (existente.produtos || []).map((p) => ({
+        produto_id: p.produto_id,
+        nome: p.nome,
+        preco_unit: p.preco_unit,
+        quantidade: p.quantidade,
+        comissionado: p.comissao_percent > 0,
+        vendedor_tipo: p.vendedor_tipo,
+        vendedor_id: p.vendedor_id,
+        vendedor_nome: p.vendedor_nome,
+        forma_pagamento: p.forma_pagamento,
+      }))
+    : (corpo.bebidas && corpo.bebidas.length
+        ? corpo.bebidas.map((b) => {
+            const p = state.produtos.find((x) => x.id === b.produto_id);
+            return p ? {
+              produto_id: p.id,
+              nome: p.nome,
+              preco_unit: p.preco,
+              quantidade: b.quantidade || 1,
+              comissionado: false,
+              vendedor_tipo: 'barbeiro',
+              vendedor_id: corpo.barbeiro_id,
+              vendedor_nome: barbNomePadrao,
+              forma_pagamento: null,
+            } : null;
+          }).filter(Boolean)
+        : (existente.bebidas_agendadas || []).map((b) => ({
+            produto_id: b.produto_id,
+            nome: b.nome,
+            preco_unit: b.preco_unit,
+            quantidade: b.quantidade || 1,
+            comissionado: false,
+            vendedor_tipo: 'barbeiro',
+            vendedor_id: corpo.barbeiro_id,
+            vendedor_nome: barbNomePadrao,
+            forma_pagamento: null,
+          })));
 
   const totalServBruto = corpo.itens.reduce((s, i) => s + i.preco, 0);
   const pctServ = (ag.comissao_por_barbeiro && ag.comissao_por_barbeiro[String(corpo.barbeiro_id)]) || 40;

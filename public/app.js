@@ -609,6 +609,7 @@ async function modalConcluirAtendimento(ag, existente, corpo) {
     nome: p.nome,
     preco_unit: p.preco_unit,
     quantidade: p.quantidade,
+    comissionado: p.comissao_percent > 0,
     vendedor_tipo: p.vendedor_tipo,
     vendedor_id: p.vendedor_id,
     vendedor_nome: p.vendedor_nome,
@@ -745,13 +746,14 @@ async function modalConcluirAtendimento(ag, existente, corpo) {
     const gVal = Number.isFinite(gorj) ? gorj : 0;
     const servLiq = Math.max(0, totalServBruto - dVal);
     const tProd = itensProd.reduce((s, p) => s + p.preco_unit * p.quantidade, 0);
+    const tProdCom = itensProd.reduce((s, p) => s + (p.comissionado !== false ? p.preco_unit * p.quantidade : 0), 0);
     const comS = Math.round((servLiq * pctServ) / 100);
-    const comP = Math.round((tProd * pctProd) / 100);
+    const comP = Math.round((tProdCom * pctProd) / 100);
     totalEl.textContent = brl(servLiq + gVal + tProd);
     const partes = [`Serviços ${brl(servLiq)} (com. ${brl(comS)})`];
     if (dVal > 0) partes.push(`Desc. -${brl(dVal)}`);
     if (gVal > 0) partes.push(`Gorjeta +${brl(gVal)}`);
-    if (tProd > 0) partes.push(`Produtos ${brl(tProd)} (com. ${brl(comP)})`);
+    if (tProd > 0) partes.push(`Produtos/Bebidas ${brl(tProd)}` + (comP > 0 ? ` (com. ${brl(comP)})` : ' (sem com.)'));
     subEl.textContent = partes.join(' · ');
     atualizarStatusDivisao();
   };
@@ -762,12 +764,14 @@ async function modalConcluirAtendimento(ag, existente, corpo) {
 
   const pintarListaProd = () => {
     if (!itensProd.length) {
-      listaProdEl.replaceChildren(h('p', { class: 'nota' }, 'Nenhum produto adicionado a este atendimento.'));
+      listaProdEl.replaceChildren(h('p', { class: 'nota' }, 'Nenhum produto ou bebida adicionado a este atendimento.'));
     } else {
       listaProdEl.replaceChildren(...itensProd.map((p, idx) => h('div', { class: 'prod-linha' },
         h('div', { class: 'info' },
           h('strong', {}, `${p.quantidade}× ${p.nome} — ${brl(p.preco_unit * p.quantidade)}`),
-          h('small', {}, `Vendedor: ${p.vendedor_nome} (${p.vendedor_tipo === 'recepcionista' ? 'Recep.' : 'Barbeiro'}) · ${p.forma_pagamento ? nomeForma(p.forma_pagamento) : 'Mesma forma'} · Com. ${brl(Math.round((p.preco_unit * p.quantidade * pctProd) / 100))}`)),
+          h('small', {}, p.comissionado !== false
+            ? `Vendedor: ${p.vendedor_nome} (${p.vendedor_tipo === 'recepcionista' ? 'Recep.' : 'Barbeiro'}) · ${p.forma_pagamento ? nomeForma(p.forma_pagamento) : (dividir ? 'Na divisão' : 'Mesma forma')} · Com. ${brl(Math.round((p.preco_unit * p.quantidade * pctProd) / 100))}`
+            : `Bebida · ${p.forma_pagamento ? nomeForma(p.forma_pagamento) : (dividir ? 'Na divisão' : 'Mesma forma')} · Sem comissão`)),
         h('button', {
           type: 'button', class: 'btn perigo mini',
           onclick: () => { itensProd.splice(idx, 1); pintarListaProd(); atualizarTotais(); },
@@ -777,8 +781,13 @@ async function modalConcluirAtendimento(ag, existente, corpo) {
     atualizarTotais();
   };
 
-  // Campos para adicionar produto
-  const selProd = h('select', {}, state.produtos.map((p) => h('option', { value: p.id }, `${p.nome} (${brl(p.preco)})`)));
+  // Campos para adicionar produto ou bebida
+  const prodsCom = state.produtos.filter((p) => p.categoria !== 'bebida');
+  const prodsBeb = state.produtos.filter((p) => p.categoria === 'bebida');
+  const selProd = h('select', {},
+    prodsCom.length ? h('optgroup', { label: 'Produtos (comissão 20%)' }, prodsCom.map((p) => h('option', { value: p.id }, `${p.nome} (${brl(p.preco)})`))) : null,
+    prodsBeb.length ? h('optgroup', { label: 'Bebidas (sem comissão)' }, prodsBeb.map((p) => h('option', { value: p.id }, `${p.nome} (${brl(p.preco)})`))) : null
+  );
   const qtdProd = h('input', { type: 'number', min: 1, max: 99, value: 1 });
   const selVendedor = h('select', {},
     h('optgroup', { label: 'Barbeiros (20%)' }, ag.barbeiros.map((b) =>
@@ -810,6 +819,7 @@ async function modalConcluirAtendimento(ag, existente, corpo) {
       nome: prod.nome,
       preco_unit: prod.preco,
       quantidade: qtd,
+      comissionado: prod.categoria !== 'bebida',
       vendedor_tipo: vTipo,
       vendedor_id: vId,
       vendedor_nome: vNome,
@@ -1056,7 +1066,7 @@ async function telaCaixa() {
               catch (e) { aviso(e.message, true); }
             })),
             h('td', { class: 'num' }, brl(p.total)),
-            h('td', { class: 'num ouro' }, brl(p.comissao)),
+            h('td', { class: 'num ouro' }, p.comissao_percent > 0 ? brl(p.comissao) : h('span', { class: 'nota' }, 'Sem comissão')),
             !fechado
               ? h('td', {}, !p.agendamento_id
                   ? h('button', { class: 'btn perigo mini', onclick: async () => {
@@ -1184,7 +1194,12 @@ async function modalVendaAvulsa(dataStr) {
   if (!prods.length) { aviso('Cadastre produtos primeiro na aba Serviços e combos.', true); return; }
   if (!barbs.length && !receps.length) { aviso('Cadastre ao menos um barbeiro ou recepcionista na aba Equipe.', true); return; }
 
-  const selProd = h('select', {}, prods.map((p) => h('option', { value: p.id }, `${p.nome} (${brl(p.preco)})`)));
+  const prodsCom = prods.filter((p) => p.categoria !== 'bebida');
+  const prodsBeb = prods.filter((p) => p.categoria === 'bebida');
+  const selProd = h('select', {},
+    prodsCom.length ? h('optgroup', { label: 'Produtos (comissão 20%)' }, prodsCom.map((p) => h('option', { value: p.id }, `${p.nome} (${brl(p.preco)})`))) : null,
+    prodsBeb.length ? h('optgroup', { label: 'Bebidas (sem comissão)' }, prodsBeb.map((p) => h('option', { value: p.id }, `${p.nome} (${brl(p.preco)})`))) : null
+  );
   const qtd = h('input', { type: 'number', min: 1, max: 99, value: 1, required: true });
   const selVendedor = h('select', {},
     barbs.length ? h('optgroup', { label: 'Barbeiros (20%)' }, barbs.map((b) => h('option', { value: `barbeiro:${b.id}` }, b.nome))) : null,
@@ -1547,12 +1562,23 @@ async function telaServicos() {
         h('div', {},
           h('h2', { style: 'margin:0;padding:0;border:0' }, 'Produtos'),
           h('p', { class: 'nota', style: 'margin:2px 0 0' }, 'Comissão de 20% para barbeiro ou recepcionista na venda.')),
-        h('button', { class: 'btn sec mini', onclick: () => modalProduto(null) }, '+ Novo produto')),
-      state.produtos.length
-        ? h('div', { class: 'lista-preco' }, state.produtos.map((p) => h('div', { class: 'item-preco' },
+        h('button', { class: 'btn sec mini', onclick: () => modalProduto(null, 'produto') }, '+ Novo produto')),
+      state.produtos.filter((p) => p.categoria !== 'bebida').length
+        ? h('div', { class: 'lista-preco' }, state.produtos.filter((p) => p.categoria !== 'bebida').map((p) => h('div', { class: 'item-preco' },
             h('span', { class: 'nome' }, p.nome), h('span', { class: 'pontilhado' }),
             h('span', { class: 'preco' }, brl(p.preco)), acoesProd(p))))
-        : h('div', { class: 'vazio' }, 'Nenhum produto cadastrado.'))
+        : h('div', { class: 'vazio' }, 'Nenhum produto comissionado cadastrado.')),
+    h('section', { class: 'bloco' },
+      h('div', { style: 'display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:14px;padding-bottom:10px;border-bottom:1px solid var(--linha)' },
+        h('div', {},
+          h('h2', { style: 'margin:0;padding:0;border:0' }, 'Bebidas'),
+          h('p', { class: 'nota', style: 'margin:2px 0 0' }, 'Subtópico não comissionado — não gera comissão para nenhum membro da equipe.')),
+        h('button', { class: 'btn sec mini', onclick: () => modalProduto(null, 'bebida') }, '+ Nova bebida')),
+      state.produtos.filter((p) => p.categoria === 'bebida').length
+        ? h('div', { class: 'lista-preco' }, state.produtos.filter((p) => p.categoria === 'bebida').map((p) => h('div', { class: 'item-preco' },
+            h('span', { class: 'nome' }, p.nome), h('span', { class: 'pontilhado' }),
+            h('span', { class: 'preco' }, brl(p.preco)), acoesProd(p))))
+        : h('div', { class: 'vazio' }, 'Nenhuma bebida cadastrada.'))
   );
 }
 
@@ -1606,9 +1632,14 @@ function modalServico(s) {
   ));
 }
 
-function modalProduto(p) {
+function modalProduto(p, categoriaInicial = 'produto') {
   const nome = h('input', { required: true, maxlength: 80, value: p ? p.nome : '' });
   const preco = h('input', { required: true, inputmode: 'decimal', value: p ? reais(p.preco) : '' });
+  const catAtual = p ? (p.categoria || 'produto') : categoriaInicial;
+  const cat = h('select', {},
+    h('option', { value: 'produto', selected: catAtual !== 'bebida' }, 'Produto (comissão 20%)'),
+    h('option', { value: 'bebida', selected: catAtual === 'bebida' }, 'Bebida (sem comissão)')
+  );
   const erro = h('p', { class: 'erro-form' });
   abrirModal(h('form', {
     onsubmit: async (e) => {
@@ -1617,16 +1648,18 @@ function modalProduto(p) {
       const c = lerReais(preco.value);
       if (!Number.isFinite(c) || c < 0) { erro.textContent = 'Informe um preço válido.'; return; }
       try {
-        if (p) await api('PUT', `/api/produtos/${p.id}`, { nome: nome.value, preco: c });
-        else await api('POST', '/api/produtos', { nome: nome.value, preco: c });
-        fecharModal(); aviso('Produto salvo.'); render();
+        if (p) await api('PUT', `/api/produtos/${p.id}`, { nome: nome.value, preco: c, categoria: cat.value });
+        else await api('POST', '/api/produtos', { nome: nome.value, preco: c, categoria: cat.value });
+        fecharModal(); aviso(cat.value === 'bebida' ? 'Bebida salva.' : 'Produto salvo.'); render();
       } catch (err) { erro.textContent = err.message; }
     },
   },
-    h('h2', { id: 'modal-titulo' }, p ? 'Editar produto' : 'Novo produto'),
-    h('p', { class: 'modal-sub' }, 'Cada venda gera 20% de comissão para o barbeiro ou recepcionista que realizou a venda.'),
-    h('label', { class: 'campo' }, 'Nome do produto', nome),
-    h('label', { class: 'campo' }, 'Preço (R$)', preco),
+    h('h2', { id: 'modal-titulo' }, p ? (catAtual === 'bebida' ? 'Editar bebida' : 'Editar produto') : (catAtual === 'bebida' ? 'Nova bebida' : 'Novo produto')),
+    h('p', { class: 'modal-sub' }, 'Produtos geram 20% de comissão para o vendedor. Itens em Bebidas não geram comissão.'),
+    h('label', { class: 'campo' }, 'Nome', nome),
+    h('div', { class: 'linha-campos' },
+      h('label', { class: 'campo' }, 'Preço (R$)', preco),
+      h('label', { class: 'campo' }, 'Subtópico', cat)),
     erro,
     h('div', { style: 'display:flex;gap:8px;justify-content:flex-end' },
       h('button', { class: 'btn sec', type: 'button', onclick: fecharModal }, 'Cancelar'),

@@ -298,6 +298,21 @@ tr.clicavel:hover td { background: var(--superficie-2); }
 .pag-div-resumo { display: flex; flex-wrap: wrap; gap: 4px; }
 .pag-div-resumo .tag-pag { margin-left: 0; }
 
+/* ── Comissões por membro e Estoque ── */
+.membros-pills { display: flex; flex-wrap: wrap; gap: 8px; }
+.membro-pill {
+  padding: 9px 14px; border-radius: var(--raio); border: 1px solid var(--linha);
+  background: var(--superficie-2); color: var(--texto); font-size: 13px; font-weight: 600;
+  transition: border-color .15s, background .15s;
+}
+.membro-pill small { color: var(--suave); font-weight: 400; margin-left: 4px; }
+.membro-pill:hover { border-color: var(--ouro); }
+.membro-pill.sel { border-color: var(--ouro); background: rgba(212,166,74,.16); color: var(--ouro-claro); }
+.membro-pill.sel small { color: var(--ouro-claro); opacity: .9; }
+.membro-detalhe { border-color: var(--ouro-escuro); }
+.selo.estoque-zero { background: rgba(217,83,79,.16); color: #f08a86; border-color: #6b2b29; }
+.selo.estoque-baixo { background: rgba(212,166,74,.16); color: var(--ouro-claro); border-color: var(--ouro-escuro); }
+
 @media (max-width: 760px) {
   .topo-in { flex-wrap: wrap; gap: 0; padding: 0 12px; }
   .marca img { height: 84px; margin: 2px 0; }

@@ -141,6 +141,7 @@ async function render() {
     if (state.aba === 'agenda') await telaAgenda();
     else if (state.aba === 'caixa') await telaCaixa();
     else if (state.aba === 'servicos') await telaServicos();
+    else if (state.aba === 'estoque') await telaEstoque();
     else if (state.aba === 'barbeiros') await telaBarbeiros();
     else if (state.aba === 'clientes') await telaClientes();
     else await telaComissoes();
@@ -1007,6 +1008,29 @@ async function modalConcluirAtendimento(ag, existente, corpo) {
 }
 
 // ───────── caixa diário e extrato ─────────
+async function baixarPdfCaixa(dataStr) {
+  try {
+    const r = await fetch(`/api/caixa/pdf?data=${encodeURIComponent(dataStr)}`, {
+      headers: { 'x-token': localStorage.getItem('token') || '' },
+    });
+    if (!r.ok) {
+      const j = await r.json().catch(() => ({}));
+      throw new Error(j.erro || 'Não foi possível gerar o PDF.');
+    }
+    const blob = await r.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `caixa-${dataStr}.pdf`;
+    document.body.append(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 10000);
+  } catch (e) {
+    aviso(e.message, true);
+  }
+}
+
 async function telaCaixa() {
   const modo = state.caixaModo || 'dia';
   const inputData = h('input', {
@@ -1048,7 +1072,9 @@ async function telaCaixa() {
               h('td', { class: 'num' }, brl(pf.dinheiro?.total || 0)),
               h('td', { class: 'num ouro' }, brl(d.total_dia)),
               h('td', { class: 'num' }, brl(d.total_comissoes)),
-              h('td', {}, h('button', { type: 'button', class: 'btn sec mini', onclick: (e) => { e.stopPropagation(); state.caixaData = d.data; state.caixaModo = 'dia'; render(); } }, 'Ver relatório'))
+              h('td', {}, h('div', { style: 'display:flex;gap:6px;flex-wrap:wrap' },
+                h('button', { type: 'button', class: 'btn sec mini', onclick: (e) => { e.stopPropagation(); state.caixaData = d.data; state.caixaModo = 'dia'; render(); } }, 'Ver'),
+                d.tem_pdf ? h('button', { type: 'button', class: 'btn mini', onclick: (e) => { e.stopPropagation(); baixarPdfCaixa(d.data); } }, 'PDF') : null))
             );
           }))))
       : h('div', { class: 'vazio' }, 'Nenhuma movimentação registrada no caixa ainda.');
@@ -1080,6 +1106,7 @@ async function telaCaixa() {
     !caixa && h('button', { class: 'btn', onclick: () => modalAbrirCaixa(state.caixaData) }, 'Abrir caixa'),
     aberto && h('button', { class: 'btn sec', onclick: () => modalVendaAvulsa(state.caixaData) }, '+ Venda de produto'),
     aberto && h('button', { class: 'btn', onclick: () => modalFecharCaixa(state.caixaData, rel) }, 'Fechar caixa'),
+    fechado && caixa?.tem_pdf && h('button', { class: 'btn', onclick: () => baixarPdfCaixa(state.caixaData) }, 'Baixar PDF'),
     fechado && h('button', { class: 'btn sec', onclick: async () => {
       if (!confirm(`Reabrir o caixa de ${dataCurta(state.caixaData)} para ajustes?`)) return;
       try { await api('POST', '/api/caixa/reabrir', { data: state.caixaData }); aviso('Caixa reaberto.'); render(); }
@@ -1250,23 +1277,26 @@ function modalFecharCaixa(dataStr, resumo) {
       if (v !== null && (!Number.isFinite(v) || v < 0)) { erro.textContent = 'Valor contado inválido.'; return; }
       try {
         await api('POST', '/api/caixa/fechar', { data: dataStr, valor_contado: v, observacao: obs.value });
-        fecharModal(); aviso(`Caixa de ${dataCurta(dataStr)} fechado e relatório salvo no extrato.`); render();
+        fecharModal();
+        aviso(`Caixa de ${dataCurta(dataStr)} fechado. Relatório em PDF gerado e salvo no extrato.`);
+        baixarPdfCaixa(dataStr);
+        render();
       } catch (err) { erro.textContent = err.message; }
     },
   },
     h('h2', { id: 'modal-titulo' }, 'Fechar caixa'),
-    h('p', { class: 'modal-sub' }, `O relatório diário de ${dataCurta(dataStr)} será salvo permanentemente no extrato.`),
+    h('p', { class: 'modal-sub' }, `O relatório diário de ${dataCurta(dataStr)} será gerado em PDF e salvo permanentemente no extrato.`),
     h('div', { class: 'prod-add-box' },
       h('p', { style: 'margin:0 0 6px' }, h('strong', {}, `Total do dia: ${brl(resumo.total_dia)}`)),
       h('p', { class: 'nota', style: 'margin:0' }, `Serviços: ${brl(resumo.total_servicos)} · Produtos: ${brl(resumo.total_produtos)} · Comissões: ${brl(resumo.total_comissoes)}`),
       h('p', { class: 'nota', style: 'margin:6px 0 0' },
-        `Débito ${brl(pf.debito?.total || 0)} · Crédito ${brl(pf.credito?.total || 0)} · Pix ${brl(pf.pix?.total || 0)} · Dinheiro ${brl(pf.dinheiro?.total || 0)}`)),
+        `Débito ${brl(pf.debito?.total || 0)} · Crédito ${brl(pf.credito?.total || 0)} · Pix ${brl(pf.pix?.total || 0)} · Dinheiro ${brl(pf.dinheiro?.total || 0)} · Link ${brl(pf.link_pagamento?.total || 0)}`)),
     h('label', { class: 'campo' }, 'Valor conferido em caixa (R$, opcional)', contado),
     h('label', { class: 'campo' }, 'Observação (opcional)', obs),
     erro,
     h('div', { style: 'display:flex;gap:8px;justify-content:flex-end' },
       h('button', { class: 'btn sec', type: 'button', onclick: fecharModal }, 'Cancelar'),
-      h('button', { class: 'btn', type: 'submit' }, 'Confirmar fechamento'))
+      h('button', { class: 'btn', type: 'submit' }, 'Confirmar fechamento e gerar PDF'))
   ));
 }
 
@@ -2027,19 +2057,229 @@ async function modalCliente(id) {
   ));
 }
 
+// ───────── estoque ─────────
+function dataHoraBr(iso) {
+  if (!iso) return '—';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return String(iso).slice(0, 16).replace('T', ' ');
+  return d.toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+}
+
+async function telaEstoque() {
+  const est = await api('GET', '/api/estoque');
+  const produtos = est.produtos || [];
+  const bebidas = est.bebidas || [];
+  const extrato = est.extrato || [];
+
+  const totalDispProds = produtos.reduce((s, p) => s + Number(p.estoque || 0), 0);
+  const totalDispBebs = bebidas.reduce((s, p) => s + Number(p.estoque || 0), 0);
+  const totalVendidos = [...produtos, ...bebidas].reduce((s, p) => s + Number(p.total_vendido || 0), 0);
+  const zerados = [...produtos, ...bebidas].filter((p) => Number(p.estoque || 0) <= 0).length;
+
+  const seloEstoque = (qtd) => {
+    const n = Number(qtd || 0);
+    if (n <= 0) return h('span', { class: 'selo estoque-zero' }, `${n} un.`);
+    if (n <= 3) return h('span', { class: 'selo estoque-baixo' }, `${n} un.`);
+    return h('span', { class: 'selo ok' }, `${n} un.`);
+  };
+
+  const montarTabela = (lista, vazioMsg) => (lista.length
+    ? h('div', { class: 'tabela-wrap' }, h('table', {},
+        h('thead', {}, h('tr', {}, ['Item', 'Preço', 'Vendidos (histórico)', 'Disponível em estoque', 'Ações']
+          .map((x, i) => h('th', { class: i >= 1 && i <= 3 ? 'num' : '' }, x)))),
+        h('tbody', {}, lista.map((p) => h('tr', {},
+          h('td', {}, h('strong', {}, p.nome)),
+          h('td', { class: 'num' }, brl(p.preco)),
+          h('td', { class: 'num' }, `${p.total_vendido || 0} un.`),
+          h('td', { class: 'num' }, seloEstoque(p.estoque)),
+          h('td', {},
+            h('div', { style: 'display:flex;gap:6px;flex-wrap:wrap' },
+              h('button', { class: 'btn mini', onclick: () => modalAjusteEstoque(p, 'entrada') }, '+ Entrada'),
+              h('button', { class: 'btn sec mini', onclick: () => modalAjusteEstoque(p, 'definir') }, 'Ajustar'))))))))
+    : h('div', { class: 'vazio' }, vazioMsg));
+
+  // Extrato com busca por produto/cliente e filtro de categoria
+  state.estoqueFiltroCat = state.estoqueFiltroCat || 'todos';
+  state.estoqueBusca = state.estoqueBusca || '';
+  const extratoWrap = h('div', {});
+
+  const pintarExtrato = () => {
+    const q = (state.estoqueBusca || '').trim().toLowerCase();
+    const cat = state.estoqueFiltroCat;
+    const filtrados = extrato.filter((v) => {
+      if (cat !== 'todos' && v.categoria !== cat) return false;
+      if (!q) return true;
+      return String(v.nome || '').toLowerCase().includes(q)
+        || String(v.cliente_nome || '').toLowerCase().includes(q)
+        || String(v.vendedor_nome || '').toLowerCase().includes(q);
+    });
+    extratoWrap.replaceChildren(filtrados.length
+      ? h('div', { class: 'tabela-wrap' }, h('table', {},
+          h('thead', {}, h('tr', {}, ['Data', 'Cliente', 'Item', 'Tipo', 'Qtd', 'Vendedor', 'Pagamento', 'Total']
+            .map((x, i) => h('th', { class: i === 4 || i === 7 ? 'num' : '' }, x)))),
+          h('tbody', {}, filtrados.map((v) => h('tr', {},
+            h('td', {}, dataCurta(v.data)),
+            h('td', {}, v.cliente_nome || 'Venda avulsa'),
+            h('td', {}, v.nome),
+            h('td', {}, h('span', { class: 'selo' }, v.categoria === 'bebida' ? 'Bebida' : 'Produto')),
+            h('td', { class: 'num' }, v.quantidade),
+            h('td', {}, v.vendedor_nome || '—'),
+            h('td', {}, nomeForma(v.forma_pagamento)),
+            h('td', { class: 'num ouro' }, brl(v.total)))))))
+      : h('div', { class: 'vazio' }, extrato.length ? 'Nenhuma venda encontrada para o filtro informado.' : 'Nenhuma venda de produto ou bebida registrada ainda.'));
+  };
+  pintarExtrato();
+
+  const buscaInput = h('input', {
+    type: 'search', class: 'entrada', placeholder: 'Filtrar por produto ou cliente...', value: state.estoqueBusca,
+    oninput: (e) => { state.estoqueBusca = e.target.value; pintarExtrato(); },
+  });
+
+  const filtroCat = h('div', { class: 'troca-modo', style: 'margin:0' },
+    [['todos', 'Todos'], ['produto', 'Produtos'], ['bebida', 'Bebidas']].map(([v, l]) =>
+      h('button', {
+        type: 'button',
+        class: state.estoqueFiltroCat === v ? 'ativa' : '',
+        onclick: (e) => {
+          state.estoqueFiltroCat = v;
+          e.currentTarget.parentElement.querySelectorAll('button').forEach((b) => b.classList.remove('ativa'));
+          e.currentTarget.classList.add('ativa');
+          pintarExtrato();
+        },
+      }, l)));
+
+  app.replaceChildren(
+    h('div', { class: 'cabeca' },
+      h('div', {}, h('h1', {}, 'Estoque'),
+        h('p', { class: 'sub' }, 'Controle de produtos e bebidas disponíveis para venda. Cada venda desconta automaticamente do estoque (incluindo o histórico já registrado).')),
+      h('button', { class: 'btn sec', onclick: () => { irPara('servicos'); } }, 'Cadastrar itens')),
+    h('div', { class: 'totais' },
+      h('div', { class: 'total destaque' }, h('span', {}, 'Produtos em estoque'), h('strong', {}, `${totalDispProds} un.`)),
+      h('div', { class: 'total' }, h('span', {}, 'Bebidas em estoque'), h('strong', {}, `${totalDispBebs} un.`)),
+      h('div', { class: 'total' }, h('span', {}, 'Total vendido (histórico)'), h('strong', {}, `${totalVendidos} un.`)),
+      h('div', { class: 'total' }, h('span', {}, 'Itens zerados / negativos'), h('strong', {}, String(zerados)))),
+    h('section', { class: 'bloco' },
+      h('h2', {}, 'Produtos'),
+      h('p', { class: 'nota', style: 'margin:0 0 12px' }, 'Produtos comissionados (20%). Use "+ Entrada" quando chegar reposição ou "Ajustar" para informar a contagem física atual.'),
+      montarTabela(produtos, 'Nenhum produto cadastrado.')),
+    h('section', { class: 'bloco' },
+      h('h2', {}, 'Bebidas'),
+      h('p', { class: 'nota', style: 'margin:0 0 12px' }, 'Bebidas (sem comissão). O estoque é descontado tanto nos atendimentos quanto nas vendas avulsas.'),
+      montarTabela(bebidas, 'Nenhuma bebida cadastrada.')),
+    h('section', { class: 'bloco' },
+      h('div', { class: 'cabeca', style: 'margin-bottom:12px' },
+        h('div', {}, h('h2', { style: 'margin:0' }, `Extrato de compras (${extrato.length})`),
+          h('p', { class: 'nota', style: 'margin:4px 0 0' }, 'Histórico completo com datas e clientes que compraram cada produto ou bebida.')),
+        h('div', { style: 'display:flex;gap:8px;align-items:center;flex-wrap:wrap' }, buscaInput, filtroCat)),
+      extratoWrap)
+  );
+}
+
+function modalAjusteEstoque(item, modo) {
+  const isEntrada = modo === 'entrada';
+  const qtd = h('input', {
+    type: 'number', required: true,
+    value: isEntrada ? '1' : String(item.estoque || 0),
+    min: isEntrada ? '1' : '-9999',
+    max: '99999',
+  });
+  const erro = h('p', { class: 'erro-form' });
+  abrirModal(h('form', {
+    onsubmit: async (e) => {
+      e.preventDefault();
+      erro.textContent = '';
+      const n = Math.round(Number(qtd.value));
+      if (!Number.isFinite(n) || (isEntrada && n <= 0)) {
+        erro.textContent = isEntrada ? 'Informe uma quantidade maior que zero.' : 'Informe uma quantidade válida.';
+        return;
+      }
+      try {
+        await api('PUT', `/api/estoque/${item.id}`, isEntrada ? { delta: n } : { estoque: n });
+        fecharModal();
+        aviso(isEntrada ? `Adicionadas ${n} un. ao estoque de ${item.nome}.` : `Estoque de ${item.nome} atualizado para ${n} un.`);
+        render();
+      } catch (err) { erro.textContent = err.message; }
+    },
+  },
+    h('h2', { id: 'modal-titulo' }, isEntrada ? `Entrada de estoque · ${item.nome}` : `Ajustar estoque · ${item.nome}`),
+    h('p', { class: 'modal-sub' }, `Estoque atual: ${item.estoque || 0} un. · Total já vendido: ${item.total_vendido || 0} un.`),
+    h('label', { class: 'campo' }, isEntrada ? 'Quantidade a adicionar (unidades)' : 'Quantidade disponível atual (unidades)', qtd),
+    erro,
+    h('div', { style: 'display:flex;gap:8px;justify-content:flex-end' },
+      h('button', { class: 'btn sec', type: 'button', onclick: fecharModal }, 'Cancelar'),
+      h('button', { class: 'btn', type: 'submit' }, 'Salvar'))
+  ));
+}
+
 // ───────── comissões ─────────
+function modalPagarComissao({ membro_tipo, membro_id, membro_nome, valor, de, ate }) {
+  const obs = h('textarea', { maxlength: 250, placeholder: 'Ex.: Pago via Pix, dinheiro, fechamento semanal... (opcional)' });
+  const erro = h('p', { class: 'erro-form' });
+  abrirModal(h('form', {
+    onsubmit: async (e) => {
+      e.preventDefault();
+      erro.textContent = '';
+      try {
+        await api('POST', '/api/comissoes/pagar', {
+          de, ate, membro_tipo, membro_id, observacao: obs.value,
+        });
+        fecharModal();
+        aviso(`Comissão de ${membro_nome} (${brl(valor)}) paga e zerada com sucesso.`);
+        render();
+      } catch (err) { erro.textContent = err.message; }
+    },
+  },
+    h('h2', { id: 'modal-titulo' }, 'Confirmar pagamento de comissão'),
+    h('p', { class: 'modal-sub' }, 'Ao confirmar, o saldo de comissão pendente será zerado e o pagamento ficará registrado no extrato abaixo.'),
+    h('div', { class: 'prod-add-box' },
+      h('p', { style: 'margin:0 0 6px' }, h('strong', {}, `Beneficiário: ${membro_nome}`)),
+      h('p', { class: 'nota', style: 'margin:0 0 6px' }, `Período: ${dataCurta(de)} até ${dataCurta(ate)}`),
+      h('p', { style: 'margin:0;font-size:18px;font-weight:700;color:var(--ouro-claro)' }, `Valor a pagar: ${brl(valor)}`)),
+    h('label', { class: 'campo' }, 'Observação (opcional)', obs),
+    erro,
+    h('div', { style: 'display:flex;gap:8px;justify-content:flex-end' },
+      h('button', { class: 'btn sec', type: 'button', onclick: fecharModal }, 'Cancelar'),
+      h('button', { class: 'btn', type: 'submit' }, 'Confirmar pagamento'))
+  ));
+}
+
 async function telaComissoes() {
   const agora = hoje();
   state.de = state.de || inicioDoMes(agora);
   state.ate = state.ate || agora;
+  state.comissaoMembro = state.comissaoMembro || 'todos';
   const rel = await api('GET', `/api/relatorio?de=${state.de}&ate=${state.ate}`);
   const t = rel.totais;
+  const pagamentos = rel.pagamentos_comissoes || [];
+
+  // Valida se o membro selecionado ainda existe no relatório
+  let membroSel = null;
+  if (state.comissaoMembro !== 'todos') {
+    const [mTipo, mIdStr] = state.comissaoMembro.split(':');
+    const mId = Number(mIdStr);
+    if (mTipo === 'barbeiro') {
+      const b = rel.barbeiros.find((x) => x.id === mId);
+      if (b) membroSel = { tipo: 'barbeiro', dados: b };
+    } else if (mTipo === 'recepcionista') {
+      const r = rel.recepcionistas.find((x) => x.id === mId);
+      if (r) membroSel = { tipo: 'recepcionista', dados: r };
+    }
+    if (!membroSel) state.comissaoMembro = 'todos';
+  }
+
+  const selecionarMembro = (chave) => { state.comissaoMembro = chave; render(); };
 
   const filtro = h('div', { class: 'nav-dia' },
     h('input', { type: 'date', class: 'entrada', value: state.de, 'aria-label': 'Data inicial', onchange: (e) => { if (e.target.value) { state.de = e.target.value; render(); } } }),
     h('span', {}, 'até'),
     h('input', { type: 'date', class: 'entrada', value: state.ate, 'aria-label': 'Data final', onchange: (e) => { if (e.target.value) { state.ate = e.target.value; render(); } } }),
-    h('button', { class: 'btn sec', onclick: () => { state.de = inicioDoMes(hoje()); state.ate = hoje(); render(); } }, 'Este mês'));
+    h('button', { class: 'btn sec', onclick: () => { state.de = inicioDoMes(hoje()); state.ate = hoje(); render(); } }, 'Este mês'),
+    h('button', {
+      class: 'btn',
+      disabled: t.comissao <= 0,
+      title: t.comissao <= 0 ? 'Não há comissões pendentes no período' : 'Pagar e zerar todas as comissões pendentes do período',
+      onclick: () => modalPagarComissao({ membro_tipo: 'todos', membro_id: null, membro_nome: 'Toda a equipe', valor: t.comissao, de: state.de, ate: state.ate }),
+    }, 'Pagar comissões'));
 
   const faixasBar = h('div', { class: 'faixas-bar' },
     h('span', { class: 'faixa-pill' }, 'Até R$ 3.299', h('strong', {}, '40%')),
@@ -2048,38 +2288,186 @@ async function telaComissoes() {
     h('span', { class: 'faixa-pill' }, 'Produtos (barbeiro / recepcionista)', h('strong', {}, `${rel.comissao_produto_percent}%`))
   );
 
+  // Barra de seleção de membro da equipe
+  const seletorEquipe = h('section', { class: 'bloco' },
+    h('h2', {}, 'Selecionar membro da equipe'),
+    h('p', { class: 'nota', style: 'margin:0 0 12px' }, 'Escolha um barbeiro ou recepcionista para ver o detalhamento individual em ordem cronológica, faturamento, comissão e pagar individualmente.'),
+    h('div', { class: 'membros-pills' },
+      h('button', {
+        type: 'button',
+        class: 'membro-pill' + (state.comissaoMembro === 'todos' ? ' sel' : ''),
+        onclick: () => selecionarMembro('todos'),
+      }, 'Toda a equipe'),
+      ...rel.barbeiros.map((b) => h('button', {
+        type: 'button',
+        class: 'membro-pill' + (state.comissaoMembro === `barbeiro:${b.id}` ? ' sel' : ''),
+        onclick: () => selecionarMembro(`barbeiro:${b.id}`),
+      }, `${b.nome} `, h('small', {}, `Barbeiro · ${brl(b.comissao)}`))),
+      ...rel.recepcionistas.map((r) => h('button', {
+        type: 'button',
+        class: 'membro-pill' + (state.comissaoMembro === `recepcionista:${r.id}` ? ' sel' : ''),
+        onclick: () => selecionarMembro(`recepcionista:${r.id}`),
+      }, `${r.nome} `, h('small', {}, `Recepção · ${brl(r.comissao_produtos)}`))))
+  );
+
+  // Painel individual quando um membro está selecionado
+  let painelMembro = null;
+  if (membroSel) {
+    const isBarb = membroSel.tipo === 'barbeiro';
+    const m = membroSel.dados;
+    const comPendente = isBarb ? m.comissao : m.comissao_produtos;
+    const fatMembro = isBarb ? m.faturado : m.faturado_produtos;
+
+    // Serviços prestados em ordem cronológica (apenas barbeiros)
+    const servsCrono = isBarb
+      ? rel.atendimentos
+          .filter((a) => a.barbeiro_id === m.id && a.status === 'concluido')
+          .sort((a, b) => (a.data + a.horario).localeCompare(b.data + b.horario))
+      : [];
+
+    // Produtos vendidos em ordem cronológica
+    const prodsCrono = rel.vendas_produtos
+      .filter((v) => v.vendedor_tipo === membroSel.tipo && v.vendedor_id === m.id)
+      .sort((a, b) => (a.data.localeCompare(b.data)) || (a.id - b.id));
+
+    const totalQtdProds = prodsCrono.reduce((s, v) => s + Number(v.quantidade || 0), 0);
+
+    painelMembro = h('section', { class: 'bloco membro-detalhe' },
+      h('div', { class: 'cabeca', style: 'margin-bottom:14px' },
+        h('div', {},
+          h('h2', { style: 'margin:0' }, m.nome),
+          h('p', { class: 'nota', style: 'margin:4px 0 0' }, isBarb
+            ? `Barbeiro · Faixa atual ${m.comissao_percent}% (próximo mês: ${m.proxima_faixa_percent}%)`
+            : `Recepcionista · ${rel.comissao_produto_percent}% sobre produtos comissionados`)),
+        h('div', { style: 'display:flex;gap:8px;flex-wrap:wrap' },
+          h('button', {
+            class: 'btn',
+            disabled: comPendente <= 0,
+            onclick: () => modalPagarComissao({
+              membro_tipo: membroSel.tipo,
+              membro_id: m.id,
+              membro_nome: m.nome,
+              valor: comPendente,
+              de: state.de,
+              ate: state.ate,
+            }),
+          }, `Pagar comissão (${brl(comPendente)})`),
+          h('button', { class: 'btn sec', onclick: () => selecionarMembro('todos') }, 'Ver todos'))),
+      h('div', { class: 'totais' },
+        h('div', { class: 'total destaque' },
+          h('span', {}, 'Comissão a pagar'),
+          h('strong', {}, brl(comPendente)),
+          m.comissao_paga > 0 ? h('small', { class: 'nota' }, `Já pago: ${brl(m.comissao_paga)}`) : null),
+        h('div', { class: 'total' },
+          h('span', {}, 'Faturamento no período'),
+          h('strong', {}, brl(fatMembro))),
+        isBarb
+          ? h('div', { class: 'total' },
+              h('span', {}, 'Ticket médio'),
+              h('strong', {}, brl(m.ticket_medio || 0)),
+              h('small', { class: 'nota' }, `${m.concluidos} atendimento(s)`))
+          : null,
+        h('div', { class: 'total' },
+          h('span', {}, 'Produtos vendidos'),
+          h('strong', {}, `${totalQtdProds} un.`),
+          h('small', { class: 'nota' }, brl(m.faturado_produtos || 0)))),
+      isBarb ? h('div', { style: 'margin-bottom:20px' },
+        h('h3', { style: 'margin:0 0 8px' }, `Serviços prestados em ordem cronológica (${servsCrono.length})`),
+        servsCrono.length
+          ? h('div', { class: 'tabela-wrap' }, h('table', {},
+              h('thead', {}, h('tr', {}, ['Data', 'Hora', 'Cliente', 'Serviços', 'Pagamento', 'Total', 'Comissão', 'Situação']
+                .map((x, i) => h('th', { class: i === 5 || i === 6 ? 'num' : '' }, x)))),
+              h('tbody', {}, servsCrono.map((a) => h('tr', {},
+                h('td', {}, dataCurta(a.data)),
+                h('td', {}, a.horario),
+                h('td', {}, a.cliente_nome),
+                h('td', {}, a.itens.map((i) => i.nome).join(', ')),
+                h('td', {}, a.forma_pagamento ? nomeForma(a.forma_pagamento) : '—'),
+                h('td', { class: 'num' }, brl(a.total)),
+                h('td', { class: 'num ouro' }, `${brl(a.comissao)} (${a.comissao_percent}%)`),
+                h('td', {}, a.comissao_paga_em ? h('span', { class: 'selo ok' }, 'Paga') : h('span', { class: 'selo' }, 'A pagar')))))))
+          : h('div', { class: 'vazio' }, 'Nenhum serviço concluído por este barbeiro neste período.')) : null,
+      h('div', {},
+        h('h3', { style: 'margin:0 0 8px' }, `Produtos vendidos em ordem cronológica (${totalQtdProds} un. em ${prodsCrono.length} venda(s))`),
+        prodsCrono.length
+          ? h('div', { class: 'tabela-wrap' }, h('table', {},
+              h('thead', {}, h('tr', {}, ['Data', 'Produto', 'Qtd', 'Cliente', 'Pagamento', 'Total', 'Comissão', 'Situação']
+                .map((x, i) => h('th', { class: i === 2 || i === 5 || i === 6 ? 'num' : '' }, x)))),
+              h('tbody', {}, prodsCrono.map((v) => h('tr', {},
+                h('td', {}, dataCurta(v.data)),
+                h('td', {}, v.nome),
+                h('td', { class: 'num' }, v.quantidade),
+                h('td', {}, v.cliente_nome || 'Venda avulsa'),
+                h('td', {}, nomeForma(v.forma_pagamento)),
+                h('td', { class: 'num' }, brl(v.total)),
+                h('td', { class: 'num ouro' }, v.comissao_percent > 0 ? brl(v.comissao) : 'Sem comissão'),
+                h('td', {}, v.comissao_percent === 0
+                  ? h('span', { class: 'selo' }, 'Bebida')
+                  : (v.comissao_paga_em ? h('span', { class: 'selo ok' }, 'Paga') : h('span', { class: 'selo' }, 'A pagar'))))))))
+          : h('div', { class: 'vazio' }, 'Nenhum produto vendido por este membro neste período.'))
+    );
+  }
+
   const tabelaBarbeiros = h('section', { class: 'bloco' },
     h('h2', {}, 'Barbeiros'),
     h('p', { class: 'nota', style: 'margin:0 0 12px' },
-      `Faixa de comissão definida pelo faturamento de serviços em ${mesExtenso(rel.mes_anterior)}. O faturamento em ${mesExtenso(rel.mes_referencia)} define a faixa do próximo mês.`),
+      `Faixa de comissão definida pelo faturamento de serviços em ${mesExtenso(rel.mes_anterior)}. O faturamento em ${mesExtenso(rel.mes_referencia)} define a faixa do próximo mês. Clique em um barbeiro para ver o detalhamento.`),
     h('div', { class: 'tabela-wrap' }, h('table', {},
-      h('thead', {}, h('tr', {}, ['Barbeiro', 'Faixa atual', 'Serviços', 'Comissão serv.', 'Produtos', 'Comissão prod. (20%)', 'Total a pagar', 'Próx. mês']
-        .map((x, i) => h('th', { class: i >= 2 ? 'num' : '' }, x)))),
-      h('tbody', {}, rel.barbeiros.length ? rel.barbeiros.map((r) => h('tr', {},
-        h('td', {}, r.nome),
+      h('thead', {}, h('tr', {}, ['Barbeiro', 'Faixa atual', 'Serviços', 'Ticket médio', 'Comissão serv.', 'Produtos', 'Comissão prod.', 'A pagar', 'Próx. mês', '']
+        .map((x, i) => h('th', { class: i >= 2 && i <= 8 ? 'num' : '' }, x)))),
+      h('tbody', {}, rel.barbeiros.length ? rel.barbeiros.map((r) => h('tr', { class: 'clicavel', onclick: () => selecionarMembro(`barbeiro:${r.id}`) },
+        h('td', {}, h('strong', {}, r.nome)),
         h('td', {}, h('span', { class: 'selo ok' }, `${r.comissao_percent}%`), h('span', { class: 'nota', style: 'display:block;margin:2px 0 0;font-size:11px' }, `Ant.: ${brl(r.faturamento_mes_anterior)}`)),
         h('td', { class: 'num' }, `${r.concluidos} · ${brl(r.faturado_servicos)}`),
+        h('td', { class: 'num' }, brl(r.ticket_medio || 0)),
         h('td', { class: 'num' }, brl(r.comissao_servicos)),
         h('td', { class: 'num' }, `${r.qtd_produtos} · ${brl(r.faturado_produtos)}`),
         h('td', { class: 'num' }, brl(r.comissao_produtos)),
-        h('td', { class: 'num ouro' }, brl(r.comissao)),
-        h('td', { class: 'num' }, h('span', { class: 'selo' }, `${r.proxima_faixa_percent}%`), h('span', { class: 'nota', style: 'display:block;margin:2px 0 0;font-size:11px' }, `Mês: ${brl(r.faturamento_mes_atual)}`))
+        h('td', { class: 'num ouro' }, brl(r.comissao), r.comissao_paga > 0 ? h('span', { class: 'nota', style: 'display:block;font-size:11px' }, `Pago: ${brl(r.comissao_paga)}`) : null),
+        h('td', { class: 'num' }, h('span', { class: 'selo' }, `${r.proxima_faixa_percent}%`), h('span', { class: 'nota', style: 'display:block;margin:2px 0 0;font-size:11px' }, `Mês: ${brl(r.faturamento_mes_atual)}`)),
+        h('td', {}, r.comissao > 0
+          ? h('button', {
+              class: 'btn mini',
+              onclick: (e) => { e.stopPropagation(); modalPagarComissao({ membro_tipo: 'barbeiro', membro_id: r.id, membro_nome: r.nome, valor: r.comissao, de: state.de, ate: state.ate }); },
+            }, 'Pagar')
+          : h('span', { class: 'nota' }, 'Zerado'))
       ))
-      : h('tr', {}, h('td', { colspan: 8 }, 'Nenhum atendimento neste período.')))))
+      : h('tr', {}, h('td', { colspan: 10 }, 'Nenhum atendimento neste período.')))))
   );
 
   const tabelaRecep = h('section', { class: 'bloco' },
     h('h2', {}, 'Recepcionistas'),
     rel.recepcionistas.length
       ? h('div', { class: 'tabela-wrap' }, h('table', {},
-          h('thead', {}, h('tr', {}, ['Recepcionista', 'Produtos vendidos', 'Faturado produtos', `Comissão (${rel.comissao_produto_percent}%)`]
-            .map((x, i) => h('th', { class: i ? 'num' : '' }, x)))),
-          h('tbody', {}, rel.recepcionistas.map((r) => h('tr', {},
-            h('td', {}, r.nome),
+          h('thead', {}, h('tr', {}, ['Recepcionista', 'Produtos vendidos', 'Faturado produtos', `A pagar (${rel.comissao_produto_percent}%)`, '']
+            .map((x, i) => h('th', { class: i >= 1 && i <= 3 ? 'num' : '' }, x)))),
+          h('tbody', {}, rel.recepcionistas.map((r) => h('tr', { class: 'clicavel', onclick: () => selecionarMembro(`recepcionista:${r.id}`) },
+            h('td', {}, h('strong', {}, r.nome)),
             h('td', { class: 'num' }, r.qtd_produtos),
             h('td', { class: 'num' }, brl(r.faturado_produtos)),
-            h('td', { class: 'num ouro' }, brl(r.comissao_produtos)))))))
+            h('td', { class: 'num ouro' }, brl(r.comissao_produtos), r.comissao_paga > 0 ? h('span', { class: 'nota', style: 'display:block;font-size:11px' }, `Pago: ${brl(r.comissao_paga)}`) : null),
+            h('td', {}, r.comissao_produtos > 0
+              ? h('button', {
+                  class: 'btn mini',
+                  onclick: (e) => { e.stopPropagation(); modalPagarComissao({ membro_tipo: 'recepcionista', membro_id: r.id, membro_nome: r.nome, valor: r.comissao_produtos, de: state.de, ate: state.ate }); },
+                }, 'Pagar')
+              : h('span', { class: 'nota' }, 'Zerado')))))))
       : h('div', { class: 'vazio' }, 'Nenhum recepcionista cadastrado. Cadastre na aba Equipe para acompanhar as comissões de 20% sobre produtos.')
+  );
+
+  const extratoPagamentos = h('section', { class: 'bloco' },
+    h('h2', {}, `Extrato de pagamentos de comissões (${pagamentos.length})`),
+    pagamentos.length
+      ? h('div', { class: 'tabela-wrap' }, h('table', {},
+          h('thead', {}, h('tr', {}, ['Pago em', 'Membro', 'Período referente', 'Observação', 'Valor pago']
+            .map((x, i) => h('th', { class: i === 4 ? 'num' : '' }, x)))),
+          h('tbody', {}, pagamentos.map((p) => h('tr', {},
+            h('td', {}, dataHoraBr(p.pago_em)),
+            h('td', {}, h('strong', {}, p.membro_nome)),
+            h('td', {}, `${dataCurta(p.periodo_de)} a ${dataCurta(p.periodo_ate)}`),
+            h('td', {}, p.observacao || '—'),
+            h('td', { class: 'num ouro' }, brl(p.valor)))))))
+      : h('div', { class: 'vazio' }, 'Nenhum pagamento de comissão registrado ainda.')
   );
 
   const listaAtend = h('div', { class: 'tabela-wrap' }, h('table', {},
@@ -2090,7 +2478,7 @@ async function telaComissoes() {
       h('td', {}, a.forma_pagamento ? nomeForma(a.forma_pagamento) : '—'),
       h('td', { class: 'num' }, brl(a.total)),
       h('td', { class: 'num ouro' }, `${brl(a.comissao)} (${a.comissao_percent}%)`),
-      h('td', {}, a.status === 'concluido' ? 'Concluído' : 'Agendado'))))));
+      h('td', {}, a.status === 'concluido' ? (a.comissao_paga_em ? 'Concluído · Paga' : 'Concluído') : 'Agendado'))))));
 
   const listaProds = h('div', { class: 'tabela-wrap' }, h('table', {},
     h('thead', {}, h('tr', {}, ['Data', 'Produto', 'Qtd', 'Cliente', 'Vendedor', 'Pagamento', 'Total', 'Comissão (20%)'].map((x, i) => h('th', { class: i === 2 || i === 6 || i === 7 ? 'num' : '' }, x)))),
@@ -2100,7 +2488,7 @@ async function telaComissoes() {
       h('td', {}, `${v.vendedor_nome || '—'} (${v.vendedor_tipo === 'recepcionista' ? 'Recep.' : 'Barbeiro'})`),
       h('td', {}, nomeForma(v.forma_pagamento)),
       h('td', { class: 'num' }, brl(v.total)),
-      h('td', { class: 'num ouro' }, brl(v.comissao)))))));
+      h('td', { class: 'num ouro' }, v.comissao_percent > 0 ? brl(v.comissao) : 'Sem comissão'))))));
 
   app.replaceChildren(
     h('div', { class: 'cabeca' },
@@ -2109,12 +2497,25 @@ async function telaComissoes() {
       filtro),
     faixasBar,
     h('div', { class: 'totais' },
-      h('div', { class: 'total destaque' }, h('span', {}, 'Comissões a pagar (total)'), h('strong', {}, brl(t.comissao))),
-      h('div', { class: 'total' }, h('span', {}, 'Faturado (serv. + prod.)'), h('strong', {}, brl(t.faturado))),
-      h('div', { class: 'total' }, h('span', {}, 'Barbeiros / Recepção'), h('strong', {}, `${brl(t.comissao_barbeiros)} / ${brl(t.comissao_recepcionistas)}`)),
-      h('div', { class: 'total' }, h('span', {}, 'Comissão prevista (agend.)'), h('strong', {}, brl(t.comissao_prevista)))),
+      h('div', { class: 'total destaque' },
+        h('span', {}, 'Comissões a pagar (total)'),
+        h('strong', {}, brl(t.comissao)),
+        t.comissao_paga > 0 ? h('small', { class: 'nota' }, `Pago no período: ${brl(t.comissao_paga)}`) : null),
+      h('div', { class: 'total' },
+        h('span', {}, 'Faturado (serv. + prod.)'),
+        h('strong', {}, brl(t.faturado)),
+        h('small', { class: 'nota' }, `Previsto agend.: ${brl(t.previsto)}`)),
+      h('div', { class: 'total' },
+        h('span', {}, 'Barbeiros / Recepção'),
+        h('strong', {}, `${brl(t.comissao_barbeiros)} / ${brl(t.comissao_recepcionistas)}`)),
+      h('div', { class: 'total' },
+        h('span', {}, 'Comissão prevista (agend.)'),
+        h('strong', {}, brl(t.comissao_prevista)))),
+    seletorEquipe,
+    painelMembro,
     tabelaBarbeiros,
     tabelaRecep,
+    extratoPagamentos,
     rel.atendimentos.length ? h('details', { class: 'ate' }, h('summary', {}, `Todos os atendimentos do período (${rel.atendimentos.length})`), listaAtend) : null,
     rel.vendas_produtos.length ? h('details', { class: 'ate' }, h('summary', {}, `Todas as vendas de produtos do período (${rel.vendas_produtos.length})`), listaProds) : null
   );

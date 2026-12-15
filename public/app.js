@@ -2546,7 +2546,15 @@ setInterval(conferirVirada, 60 * 1000);
     state.config = await api('GET', '/api/config');
     const p = new URLSearchParams(location.search);
     if (p.get('google')) {
-      aviso(p.get('google') === 'ok' ? 'Google Agenda conectado.' : 'Não foi possível conectar o Google Agenda. Tente de novo.', p.get('google') !== 'ok');
+      const motivo = p.get('motivo');
+      const dicas = {
+        invalid_client: 'GOOGLE_CLIENT_SECRET (ou GOOGLE_CLIENT_ID) incorreto na Vercel.',
+        redirect_uri_mismatch: 'URI de redirecionamento não confere no Google Cloud.',
+        access_denied: 'Acesso cancelado ou conta não autorizada nos Usuários de teste do Google.',
+        sem_refresh_token: 'O Google não retornou o token de renovação. Remova o acesso do app em myaccount.google.com/permissions e tente de novo.',
+      };
+      const msgErro = motivo ? `Não foi possível conectar o Google Agenda: ${dicas[motivo] || motivo}` : 'Não foi possível conectar o Google Agenda. Tente de novo.';
+      aviso(p.get('google') === 'ok' ? 'Google Agenda conectado.' : msgErro, p.get('google') !== 'ok');
       history.replaceState({}, '', '/');
       state.aba = 'barbeiros';
       document.querySelectorAll('#abas button').forEach((b) => b.classList.toggle('ativa', b.dataset.aba === 'barbeiros'));

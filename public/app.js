@@ -1118,6 +1118,8 @@ async function telaCaixa() {
     h('div', { class: 'total destaque' }, h('span', {}, 'Total do dia'), h('strong', {}, brl(rel.total_dia))),
     h('div', { class: 'total' }, h('span', {}, `Serviços (${rel.servicos_prestados.length})`), h('strong', {}, brl(rel.total_servicos))),
     h('div', { class: 'total' }, h('span', {}, `Produtos (${rel.produtos_adquiridos.reduce((s, p) => s + p.quantidade, 0)})`), h('strong', {}, brl(rel.total_produtos))),
+    h('div', { class: 'total' }, h('span', {}, 'Clientes novos (1ª vez)'), h('strong', {}, String(rel.clientes_novos || 0))),
+    h('div', { class: 'total' }, h('span', {}, 'Serviços extras no dia'), h('strong', {}, `${rel.total_extras_qtd || 0}`), h('small', { class: 'nota' }, brl(rel.total_extras_valor || 0))),
     h('div', { class: 'total' }, h('span', {}, 'Descontos concedidos'), h('strong', {}, brl(rel.total_descontos || 0))),
     h('div', { class: 'total' }, h('span', {}, 'Gorjetas'), h('strong', {}, brl(rel.total_gorjetas || 0))),
     h('div', { class: 'total' }, h('span', {}, 'Comissões do dia'), h('strong', {}, brl(rel.total_comissoes)))
@@ -1146,9 +1148,11 @@ async function telaCaixa() {
           h('thead', {}, h('tr', {}, ['Hora', 'Cliente', 'Barbeiro', 'Serviços', 'Pagamento', 'Valor', 'Comissão'].map((x, i) => h('th', { class: i >= 5 ? 'num' : '' }, x)))),
           h('tbody', {}, rel.servicos_prestados.map((s) => h('tr', {},
             h('td', {}, s.horario),
-            h('td', {}, s.cliente_nome),
+            h('td', {}, s.cliente_nome, s.cliente_novo ? h('span', { class: 'tag-pag', style: 'margin-left:6px' }, '1ª vez') : null),
             h('td', {}, s.barbeiro_nome),
-            h('td', {}, s.itens.length ? s.itens.map((i) => i.nome).join(', ') : h('span', { class: 'nota' }, 'Apenas bebidas')),
+            h('td', {},
+              s.itens.length ? s.itens.map((i) => i.nome).join(', ') : h('span', { class: 'nota' }, 'Apenas bebidas'),
+              s.extras && s.extras.length ? h('small', { style: 'display:block;color:var(--ouro-claro);font-size:11px;margin-top:2px' }, `Extras: ${s.extras.map((e) => e.nome).join(', ')}`) : null),
             h('td', {}, s.pagamentos && s.pagamentos.length > 1
               ? h('div', { class: 'pag-div-resumo' }, s.pagamentos.map((p) => h('span', { class: 'tag-pag' }, `${nomeForma(p.forma)} ${brl(p.valor)}`)))
               : seletorPagamento(s.forma_pagamento, async (nova) => {
@@ -1195,17 +1199,36 @@ async function telaCaixa() {
       : h('div', { class: 'vazio' }, 'Nenhum produto vendido neste dia.')
   );
 
+  const extrasDia = rel.servicos_extras || [];
+  const extrasCad = rel.servicos_extras_cadastrados || [];
+  const tabExtrasDia = h('section', { class: 'bloco' },
+    h('h2', {}, `Serviços extras do dia (${rel.total_extras_qtd || 0})`),
+    extrasCad.length
+      ? h('p', { class: 'nota', style: 'margin:0 0 12px' }, `Extras cadastrados considerados: ${extrasCad.map((e) => e.nome).join(', ')}.`)
+      : null,
+    extrasDia.length
+      ? h('div', { class: 'tabela-wrap' }, h('table', {},
+          h('thead', {}, h('tr', {}, ['Serviço extra', 'Quantidade no dia', 'Valor avulso'].map((x, i) => h('th', { class: i >= 1 ? 'num' : '' }, x)))),
+          h('tbody', {}, extrasDia.map((ex) => h('tr', {},
+            h('td', {}, h('strong', {}, ex.nome)),
+            h('td', { class: 'num' }, `${ex.qtd}x`),
+            h('td', { class: 'num ouro' }, ex.valor > 0 ? brl(ex.valor) : 'Via combo'))))))
+      : h('div', { class: 'vazio' }, 'Nenhum serviço extra realizado neste dia.')
+  );
+
   const tabComissoesDia = h('section', { class: 'bloco' },
     h('h2', {}, 'Comissões do dia'),
     (rel.comissoes_barbeiros.length || rel.comissoes_recepcionistas.length)
       ? h('div', { class: 'tabela-wrap' }, h('table', {},
-          h('thead', {}, h('tr', {}, ['Colaborador', 'Função', 'Serviços', 'Comissão serv.', 'Produtos', 'Comissão prod.', 'Total a pagar']
+          h('thead', {}, h('tr', {}, ['Colaborador', 'Função', 'Serviços', 'Clientes novos', 'Extras (dia / total)', 'Comissão serv.', 'Produtos', 'Comissão prod.', 'Total a pagar']
             .map((x, i) => h('th', { class: i >= 2 ? 'num' : '' }, x)))),
           h('tbody', {},
             ...rel.comissoes_barbeiros.map((b) => h('tr', {},
               h('td', {}, b.nome),
               h('td', {}, `Barbeiro (${b.comissao_percent}%)`),
               h('td', { class: 'num' }, `${b.qtd_servicos} · ${brl(b.faturado_servicos)}`),
+              h('td', { class: 'num' }, String(b.clientes_novos || 0)),
+              h('td', { class: 'num' }, `${b.qtd_extras || 0} / ${b.qtd_extras_historico || 0}`),
               h('td', { class: 'num' }, brl(b.comissao_servicos)),
               h('td', { class: 'num' }, `${b.qtd_produtos} · ${brl(b.faturado_produtos)}`),
               h('td', { class: 'num' }, brl(b.comissao_produtos)),
@@ -1216,6 +1239,8 @@ async function telaCaixa() {
             ...rel.comissoes_recepcionistas.map((r) => h('tr', {},
               h('td', {}, r.nome),
               h('td', {}, 'Recepcionista (20%)'),
+              h('td', { class: 'num' }, '—'),
+              h('td', { class: 'num' }, '—'),
               h('td', { class: 'num' }, '—'),
               h('td', { class: 'num' }, '—'),
               h('td', { class: 'num' }, `${r.qtd_produtos} · ${brl(r.faturado_produtos)}`),
@@ -1232,6 +1257,7 @@ async function telaCaixa() {
     cardsTotais,
     cardsFormas,
     tabServicos,
+    tabExtrasDia,
     tabProdutos,
     tabComissoesDia
   );
@@ -2367,10 +2393,41 @@ async function telaComissoes() {
               h('strong', {}, brl(m.ticket_medio || 0)),
               h('small', { class: 'nota' }, `${m.concluidos} atendimento(s)`))
           : null,
+        isBarb
+          ? h('div', { class: 'total' },
+              h('span', {}, 'Clientes novos no período'),
+              h('strong', {}, String(m.clientes_novos || 0)),
+              h('small', { class: 'nota' }, '1ª vez na barbearia'))
+          : null,
+        isBarb
+          ? h('div', { class: 'total' },
+              h('span', {}, 'Serviços extras'),
+              h('strong', {}, `${m.qtd_extras || 0} no período`),
+              h('small', { class: 'nota' }, `Histórico total: ${m.qtd_extras_historico || 0}`))
+          : null,
         h('div', { class: 'total' },
           h('span', {}, 'Produtos vendidos'),
           h('strong', {}, `${totalQtdProds} un.`),
           h('small', { class: 'nota' }, brl(m.faturado_produtos || 0)))),
+      isBarb && ((m.extras_por_tipo && m.extras_por_tipo.length) || (m.extras_historico_por_tipo && m.extras_historico_por_tipo.length))
+        ? h('div', { style: 'margin-bottom:20px' },
+            h('h3', { style: 'margin:0 0 8px' }, `Serviços extras de ${m.nome} (período: ${m.qtd_extras || 0} · histórico no banco: ${m.qtd_extras_historico || 0})`),
+            h('div', { class: 'tabela-wrap' }, h('table', {},
+              h('thead', {}, h('tr', {}, ['Serviço extra', 'No período', 'Histórico total (banco)'].map((x, i) => h('th', { class: i >= 1 ? 'num' : '' }, x)))),
+              h('tbody', {}, (() => {
+                const perMap = new Map((m.extras_por_tipo || []).map((e) => [e.nome, e]));
+                const histMap = new Map((m.extras_historico_por_tipo || []).map((e) => [e.nome, e]));
+                const nomes = [...new Set([...perMap.keys(), ...histMap.keys()])].sort((a, b) => (histMap.get(b)?.qtd || 0) - (histMap.get(a)?.qtd || 0) || a.localeCompare(b));
+                return nomes.map((nome) => {
+                  const p = perMap.get(nome);
+                  const hi = histMap.get(nome);
+                  return h('tr', {},
+                    h('td', {}, h('strong', {}, nome)),
+                    h('td', { class: 'num' }, `${p ? p.qtd : 0}x${p && p.valor > 0 ? ` (${brl(p.valor)})` : ''}`),
+                    h('td', { class: 'num ouro' }, `${hi ? hi.qtd : 0}x`));
+                });
+              })()))))
+        : null,
       isBarb ? h('div', { style: 'margin-bottom:20px' },
         h('h3', { style: 'margin:0 0 8px' }, `Serviços prestados em ordem cronológica (${servsCrono.length})`),
         servsCrono.length
@@ -2380,8 +2437,10 @@ async function telaComissoes() {
               h('tbody', {}, servsCrono.map((a) => h('tr', {},
                 h('td', {}, dataCurta(a.data)),
                 h('td', {}, a.horario),
-                h('td', {}, a.cliente_nome),
-                h('td', {}, a.itens.map((i) => i.nome).join(', ')),
+                h('td', {}, a.cliente_nome, a.cliente_novo ? h('span', { class: 'tag-pag', style: 'margin-left:6px' }, '1ª vez') : null),
+                h('td', {},
+                  a.itens.map((i) => i.nome).join(', '),
+                  a.extras && a.extras.length ? h('small', { style: 'display:block;color:var(--ouro-claro);font-size:11px;margin-top:2px' }, `Extras: ${a.extras.map((e) => e.nome).join(', ')}`) : null),
                 h('td', {}, a.forma_pagamento ? nomeForma(a.forma_pagamento) : '—'),
                 h('td', { class: 'num' }, brl(a.total)),
                 h('td', { class: 'num ouro' }, `${brl(a.comissao)} (${a.comissao_percent}%)`),
@@ -2413,12 +2472,14 @@ async function telaComissoes() {
     h('p', { class: 'nota', style: 'margin:0 0 12px' },
       `Faixa de comissão definida pelo faturamento de serviços em ${mesExtenso(rel.mes_anterior)}. O faturamento em ${mesExtenso(rel.mes_referencia)} define a faixa do próximo mês. Clique em um barbeiro para ver o detalhamento.`),
     h('div', { class: 'tabela-wrap' }, h('table', {},
-      h('thead', {}, h('tr', {}, ['Barbeiro', 'Faixa atual', 'Serviços', 'Ticket médio', 'Comissão serv.', 'Produtos', 'Comissão prod.', 'A pagar', 'Próx. mês', '']
-        .map((x, i) => h('th', { class: i >= 2 && i <= 8 ? 'num' : '' }, x)))),
+      h('thead', {}, h('tr', {}, ['Barbeiro', 'Faixa atual', 'Serviços', 'Clientes novos', 'Extras (per. / total)', 'Ticket médio', 'Comissão serv.', 'Produtos', 'Comissão prod.', 'A pagar', 'Próx. mês', '']
+        .map((x, i) => h('th', { class: i >= 2 && i <= 10 ? 'num' : '' }, x)))),
       h('tbody', {}, rel.barbeiros.length ? rel.barbeiros.map((r) => h('tr', { class: 'clicavel', onclick: () => selecionarMembro(`barbeiro:${r.id}`) },
         h('td', {}, h('strong', {}, r.nome)),
         h('td', {}, h('span', { class: 'selo ok' }, `${r.comissao_percent}%`), h('span', { class: 'nota', style: 'display:block;margin:2px 0 0;font-size:11px' }, `Ant.: ${brl(r.faturamento_mes_anterior)}`)),
         h('td', { class: 'num' }, `${r.concluidos} · ${brl(r.faturado_servicos)}`),
+        h('td', { class: 'num' }, String(r.clientes_novos || 0)),
+        h('td', { class: 'num' }, `${r.qtd_extras || 0} / ${r.qtd_extras_historico || 0}`),
         h('td', { class: 'num' }, brl(r.ticket_medio || 0)),
         h('td', { class: 'num' }, brl(r.comissao_servicos)),
         h('td', { class: 'num' }, `${r.qtd_produtos} · ${brl(r.faturado_produtos)}`),
@@ -2432,7 +2493,7 @@ async function telaComissoes() {
             }, 'Pagar')
           : h('span', { class: 'nota' }, 'Zerado'))
       ))
-      : h('tr', {}, h('td', { colspan: 10 }, 'Nenhum atendimento neste período.')))))
+      : h('tr', {}, h('td', { colspan: 12 }, 'Nenhum atendimento neste período.')))))
   );
 
   const tabelaRecep = h('section', { class: 'bloco' },
@@ -2490,6 +2551,33 @@ async function telaComissoes() {
       h('td', { class: 'num' }, brl(v.total)),
       h('td', { class: 'num ouro' }, v.comissao_percent > 0 ? brl(v.comissao) : 'Sem comissão'))))));
 
+  const extrasPerList = rel.servicos_extras_periodo || [];
+  const extrasHistList = (rel.servicos_extras_historico && rel.servicos_extras_historico.por_tipo) || [];
+  const extrasCadCom = rel.servicos_extras_cadastrados || [];
+  const tabelaExtrasCom = h('section', { class: 'bloco' },
+    h('h2', {}, `Serviços extras (período: ${t.qtd_extras || 0} · histórico total: ${t.qtd_extras_historico || 0})`),
+    extrasCadCom.length
+      ? h('p', { class: 'nota', style: 'margin:0 0 12px' }, `Extras cadastrados considerados: ${extrasCadCom.map((e) => e.nome).join(', ')}.`)
+      : null,
+    (extrasPerList.length || extrasHistList.length)
+      ? h('div', { class: 'tabela-wrap' }, h('table', {},
+          h('thead', {}, h('tr', {}, ['Serviço extra', 'No período', 'Histórico total (banco)'].map((x, i) => h('th', { class: i >= 1 ? 'num' : '' }, x)))),
+          h('tbody', {}, (() => {
+            const perMap = new Map(extrasPerList.map((e) => [e.nome, e]));
+            const histMap = new Map(extrasHistList.map((e) => [e.nome, e]));
+            const nomes = [...new Set([...perMap.keys(), ...histMap.keys()])].sort((a, b) => (histMap.get(b)?.qtd || 0) - (histMap.get(a)?.qtd || 0) || a.localeCompare(b));
+            return nomes.map((nome) => {
+              const p = perMap.get(nome);
+              const hi = histMap.get(nome);
+              return h('tr', {},
+                h('td', {}, h('strong', {}, nome)),
+                h('td', { class: 'num' }, `${p ? p.qtd : 0}x${p && p.valor > 0 ? ` (${brl(p.valor)})` : ''}`),
+                h('td', { class: 'num ouro' }, `${hi ? hi.qtd : 0}x`));
+            });
+          })())))
+      : h('div', { class: 'vazio' }, 'Nenhum serviço extra registrado no banco de dados ainda.')
+  );
+
   app.replaceChildren(
     h('div', { class: 'cabeca' },
       h('div', {}, h('h1', {}, 'Comissões'),
@@ -2510,11 +2598,20 @@ async function telaComissoes() {
         h('strong', {}, `${brl(t.comissao_barbeiros)} / ${brl(t.comissao_recepcionistas)}`)),
       h('div', { class: 'total' },
         h('span', {}, 'Comissão prevista (agend.)'),
-        h('strong', {}, brl(t.comissao_prevista)))),
+        h('strong', {}, brl(t.comissao_prevista))),
+      h('div', { class: 'total' },
+        h('span', {}, 'Clientes novos no período'),
+        h('strong', {}, String(t.clientes_novos || 0)),
+        h('small', { class: 'nota' }, 'Atendidos pela 1ª vez')),
+      h('div', { class: 'total' },
+        h('span', {}, 'Serviços extras'),
+        h('strong', {}, `${t.qtd_extras || 0} no período`),
+        h('small', { class: 'nota' }, `Histórico total: ${t.qtd_extras_historico || 0}`))),
     seletorEquipe,
     painelMembro,
     tabelaBarbeiros,
     tabelaRecep,
+    tabelaExtrasCom,
     extratoPagamentos,
     rel.atendimentos.length ? h('details', { class: 'ate' }, h('summary', {}, `Todos os atendimentos do período (${rel.atendimentos.length})`), listaAtend) : null,
     rel.vendas_produtos.length ? h('details', { class: 'ate' }, h('summary', {}, `Todas as vendas de produtos do período (${rel.vendas_produtos.length})`), listaProds) : null

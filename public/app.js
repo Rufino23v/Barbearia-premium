@@ -1960,8 +1960,8 @@ async function telaClientes() {
     if (n !== telaClientes.pedido) return;
     lista.replaceChildren(rows.length
       ? h('div', { class: 'tabela-wrap' }, h('table', {},
-          h('thead', {}, h('tr', {}, ['Cliente', 'Celular', 'Nascimento', 'Atendimentos', 'Próximos', 'Último atendimento', 'Total gasto']
-            .map((x, i) => h('th', { class: i >= 3 && i !== 5 ? 'num' : '' }, x)))),
+          h('thead', {}, h('tr', {}, ['Cliente', 'Celular', 'Nascimento', 'Atendimentos', 'Próximos', 'Último atendimento', 'Total gasto', '']
+            .map((x, i) => h('th', { class: i >= 3 && i !== 5 && i !== 7 ? 'num' : '' }, x)))),
           h('tbody', {}, rows.map((c) => h('tr', { class: 'clicavel', tabindex: 0, onclick: () => modalCliente(c.id), onkeydown: (e) => { if (e.key === 'Enter') modalCliente(c.id); } },
             h('td', {}, c.nome),
             h('td', {}, c.telefone),
@@ -1969,7 +1969,20 @@ async function telaClientes() {
             h('td', { class: 'num' }, c.concluidos),
             h('td', { class: 'num' }, c.proximos),
             h('td', {}, c.ultimo ? dataCurta(c.ultimo) : '—'),
-            h('td', { class: 'num ouro' }, brl(c.total_gasto)))))))
+            h('td', { class: 'num ouro' }, brl(c.total_gasto)),
+            h('td', {}, h('button', {
+              type: 'button',
+              class: 'btn perigo mini',
+              onclick: async (e) => {
+                e.stopPropagation();
+                if (!confirm(`Excluir o cliente ${c.nome}? Os atendimentos já registrados no caixa e nas comissões continuam salvos.`)) return;
+                try {
+                  await api('DELETE', `/api/clientes/${c.id}`);
+                  aviso(`Cliente ${c.nome} excluído.`);
+                  await carregar();
+                } catch (err) { aviso(err.message, true); }
+              },
+            }, 'Excluir')))))))
       : h('div', { class: 'vazio' }, state.buscaCliente ? 'Nenhum cliente encontrado.' : 'Nenhum cliente ainda. Cadastre pelo botão acima ou envie o link /agendar.'));
   }
 
@@ -2077,9 +2090,23 @@ async function modalCliente(id) {
       h('label', { class: 'campo' }, 'Celular', tel),
       h('label', { class: 'campo' }, 'Data de nascimento', nasc)),
     erro,
-    h('div', { style: 'display:flex;gap:8px;justify-content:flex-end' },
-      h('button', { class: 'btn sec', type: 'button', onclick: fecharModal }, 'Fechar'),
-      h('button', { class: 'btn', type: 'submit' }, 'Salvar'))
+    h('div', { style: 'display:flex;gap:8px;justify-content:space-between;flex-wrap:wrap;align-items:center' },
+      h('button', {
+        class: 'btn perigo',
+        type: 'button',
+        onclick: async () => {
+          if (!confirm(`Excluir o cliente ${c.nome}? Os atendimentos já registrados no caixa e nas comissões continuam salvos.`)) return;
+          try {
+            await api('DELETE', `/api/clientes/${c.id}`);
+            fecharModal();
+            aviso(`Cliente ${c.nome} excluído.`);
+            render();
+          } catch (err) { erro.textContent = err.message; }
+        },
+      }, 'Excluir cliente'),
+      h('div', { style: 'display:flex;gap:8px' },
+        h('button', { class: 'btn sec', type: 'button', onclick: fecharModal }, 'Fechar'),
+        h('button', { class: 'btn', type: 'submit' }, 'Salvar')))
   ));
 }
 

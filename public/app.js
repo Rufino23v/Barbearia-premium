@@ -293,8 +293,8 @@ async function telaAgenda() {
                   return (a.produtos || []).map((p) => `${p.quantidade}× ${p.nome}`).join(', ') || 'Atendimento';
                 }
                 const bebs = a.bebidas_agendadas || [];
-                if (servTxt) return servTxt + (bebs.length ? ` + ${bebs.reduce((s, b) => s + b.quantidade, 0)} beb.` : '');
-                return bebs.map((b) => `${b.quantidade}× ${b.nome}`).join(', ') || 'Bebidas';
+                if (servTxt) return servTxt + (bebs.length ? ` + ${bebs.reduce((s, b) => s + b.quantidade, 0)} prod./beb.` : '');
+                return bebs.map((b) => `${b.quantidade}× ${b.nome}`).join(', ') || 'Produtos/Bebidas';
               })()),
               a.origem === 'cliente' ? h('small', { class: 'tag-online' }, 'Agendado pelo cliente') : null,
               h('div', { class: 'val' },
@@ -329,6 +329,7 @@ async function modalAgendamento(ag, existente, novo) {
   if (!state.produtos.length) {
     try { state.produtos = await api('GET', '/api/produtos'); } catch { /* ok */ }
   }
+  const produtosDisp = state.produtos.filter((p) => p.categoria !== 'bebida');
   const bebidasDisp = state.produtos.filter((p) => p.categoria === 'bebida');
 
   let listaClientes = state.clientes || [];
@@ -370,10 +371,18 @@ async function modalAgendamento(ag, existente, novo) {
 
   const atualizarSoma = () => {
     const tServ = [...sel.values()].reduce((s, v) => s + (Number.isFinite(v) ? v : 0), 0);
+    const tProdCom = produtosDisp.reduce((s, p) => s + (selBebidas.get(p.id) || 0) * p.preco, 0);
     const tBeb = bebidasDisp.reduce((s, b) => s + (selBebidas.get(b.id) || 0) * b.preco, 0);
     const pct = pctDoBarbeiro();
-    totalEl.textContent = brl(tServ + tBeb);
-    comEl.textContent = `Barbeiro recebe ${brl(Math.round((tServ * pct) / 100))} (${pct}% sobre serviços)` + (tBeb > 0 ? ` · Bebidas ${brl(tBeb)} (sem com.)` : '');
+    const pctProd = (state.config && state.config.comissao_produto_percent) || 20;
+    const comS = Math.round((tServ * pct) / 100);
+    const comP = Math.round((tProdCom * pctProd) / 100);
+    totalEl.textContent = brl(tServ + tProdCom + tBeb);
+    const partes = [];
+    if (tServ > 0) partes.push(`Serviços ${brl(tServ)} (com. ${brl(comS)} · ${pct}%)`);
+    if (tProdCom > 0) partes.push(`Produtos ${brl(tProdCom)} (com. ${brl(comP)} · ${pctProd}%)`);
+    if (tBeb > 0) partes.push(`Bebidas ${brl(tBeb)} (sem com.)`);
+    comEl.textContent = partes.length ? partes.join(' · ') : `Comissão: ${pct}% serviços · ${pctProd}% produtos`;
   };
 
   selB.addEventListener('change', () => {
@@ -488,10 +497,10 @@ async function modalAgendamento(ag, existente, novo) {
     }));
   });
 
-  const listaBebidas = bebidasDisp.length
+  const criarListaProdutosAg = (titulo, listaItens) => (listaItens.length
     ? h('div', { class: 'grupo-servicos' },
-        h('h3', {}, 'Bebidas (opcional · sem comissão)'),
-        bebidasDisp.map((b) => {
+        h('h3', {}, titulo),
+        listaItens.map((b) => {
           const marcada = selBebidas.has(b.id);
           const cb = h('input', { type: 'checkbox', checked: marcada });
           const qtd = h('input', {
@@ -504,7 +513,7 @@ async function modalAgendamento(ag, existente, novo) {
           });
           const qtdWrap = h('span', { style: `display:${marcada ? 'inline-flex' : 'none'};align-items:center;gap:4px` }, '×', qtd);
           const linha = h('label', { class: 'opcao' + (marcada ? ' sel' : '') }, cb,
-            h('span', { class: 'n' }, b.nome),
+            h('span', { class: 'n' }, b.nome, b.estoque !== undefined ? h('small', {}, `Estoque: ${b.estoque} un.`) : null),
             qtdWrap,
             h('span', { class: 'p' }, brl(b.preco)));
           cb.addEventListener('change', () => {
@@ -521,7 +530,10 @@ async function modalAgendamento(ag, existente, novo) {
           });
           return linha;
         }))
-    : null;
+    : null);
+
+  const listaProdutosAg = criarListaProdutosAg('Produtos (opcional · comissão 20%)', produtosDisp);
+  const listaBebidas = criarListaProdutosAg('Bebidas (opcional · sem comissão)', bebidasDisp);
 
   data.addEventListener('change', () => {
     pintores.forEach((fn) => fn());
@@ -531,7 +543,7 @@ async function modalAgendamento(ag, existente, novo) {
 
   const montarCorpo = () => {
     erro.textContent = '';
-    if (!sel.size && !selBebidas.size) { erro.textContent = 'Selecione ao menos um serviço ou uma bebida.'; return null; }
+    if (!sel.size && !selBebidas.size) { erro.textContent = 'Selecione ao menos um serviço, produto ou bebida.'; return null; }
     if ([...sel.values()].some((v) => !Number.isFinite(v) || v < 0)) { erro.textContent = 'Confira o valor dos serviços "a partir de".'; return null; }
     const bebidasArr = [...selBebidas.entries()].map(([produto_id, quantidade]) => ({ produto_id, quantidade }));
     if (edicao) {
@@ -641,8 +653,9 @@ async function modalAgendamento(ag, existente, novo) {
       h('label', { class: 'campo' }, 'Barbeiro', selB),
       h('label', { class: 'campo' }, 'Horário de início', selH)),
     edicao && h('label', { class: 'campo' }, 'Data', data),
-    h('p', { class: 'modal-sub', style: 'margin-bottom:8px' }, 'Serviços e bebidas (demais produtos são adicionados na conclusão)'),
+    h('p', { class: 'modal-sub', style: 'margin-bottom:8px' }, 'Serviços, produtos e bebidas (você pode agendar apenas produtos/bebidas sem serviço)'),
     listas,
+    listaProdutosAg,
     listaBebidas,
     h('label', { class: 'campo' }, 'Observação (opcional)', obs),
     erro,
@@ -686,24 +699,28 @@ async function modalConcluirAtendimento(ag, existente, corpo) {
               nome: p.nome,
               preco_unit: p.preco,
               quantidade: b.quantidade || 1,
-              comissionado: false,
+              comissionado: p.categoria !== 'bebida',
               vendedor_tipo: 'barbeiro',
               vendedor_id: corpo.barbeiro_id,
               vendedor_nome: barbNomePadrao,
               forma_pagamento: null,
             } : null;
           }).filter(Boolean)
-        : (existente.bebidas_agendadas || []).map((b) => ({
-            produto_id: b.produto_id,
-            nome: b.nome,
-            preco_unit: b.preco_unit,
-            quantidade: b.quantidade || 1,
-            comissionado: false,
-            vendedor_tipo: 'barbeiro',
-            vendedor_id: corpo.barbeiro_id,
-            vendedor_nome: barbNomePadrao,
-            forma_pagamento: null,
-          })));
+        : (existente.bebidas_agendadas || []).map((b) => {
+            const p = state.produtos.find((x) => x.id === b.produto_id);
+            const ehBeb = p ? p.categoria === 'bebida' : (b.categoria === 'bebida');
+            return {
+              produto_id: b.produto_id,
+              nome: b.nome,
+              preco_unit: b.preco_unit,
+              quantidade: b.quantidade || 1,
+              comissionado: !ehBeb,
+              vendedor_tipo: 'barbeiro',
+              vendedor_id: corpo.barbeiro_id,
+              vendedor_nome: barbNomePadrao,
+              forma_pagamento: null,
+            };
+          }));
 
   const totalServBruto = corpo.itens.reduce((s, i) => s + i.preco, 0);
   const pctServ = (ag.comissao_por_barbeiro && ag.comissao_por_barbeiro[String(corpo.barbeiro_id)]) || 40;
@@ -1151,7 +1168,7 @@ async function telaCaixa() {
             h('td', {}, s.cliente_nome, s.cliente_novo ? h('span', { class: 'tag-pag', style: 'margin-left:6px' }, '1ª vez') : null),
             h('td', {}, s.barbeiro_nome),
             h('td', {},
-              s.itens.length ? s.itens.map((i) => i.nome).join(', ') : h('span', { class: 'nota' }, 'Apenas bebidas'),
+              s.itens.length ? s.itens.map((i) => i.nome).join(', ') : h('span', { class: 'nota' }, 'Apenas produtos/bebidas'),
               s.extras && s.extras.length ? h('small', { style: 'display:block;color:var(--ouro-claro);font-size:11px;margin-top:2px' }, `Extras: ${s.extras.map((e) => e.nome).join(', ')}`) : null),
             h('td', {}, s.pagamentos && s.pagamentos.length > 1
               ? h('div', { class: 'pag-div-resumo' }, s.pagamentos.map((p) => h('span', { class: 'tag-pag' }, `${nomeForma(p.forma)} ${brl(p.valor)}`)))
